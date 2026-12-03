@@ -138,6 +138,9 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 @keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
 .banner b { display: block; font-size: 16px; color: #78350f; }
 .banner span { display: block; font-size: 12.5px; color: #92400e; margin-top: 2px; }
+.banner-body { flex: 1; min-width: 0; }
+.banner-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.banner-actions .btn { flex: 1 1 auto; }
 
 .hint { font-size: 13px; color: var(--muted); margin: 0 2px 12px; line-height: 1.5; }
 .hint b { color: var(--text); }
@@ -628,6 +631,15 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .tbtn:active { transform: scale(.94); }
 .sheet-actions { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
 
+/* confirmação (finalizar / zerar) */
+.confirm { text-align: center; }
+.confirm-icon { font-size: 42px; line-height: 1; margin: 6px 0 10px; }
+.confirm-title { margin: 0 0 8px; font-size: 18px; font-weight: 800; color: var(--text); }
+.confirm-text { margin: 0 auto 18px; max-width: 420px; font-size: 14px; line-height: 1.55; color: var(--muted); }
+.confirm-text b { color: var(--text); }
+.confirm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.btn.danger-solid { background: linear-gradient(135deg, #dc2626, #991b1b); color: #fff; box-shadow: 0 10px 22px -12px rgba(220, 38, 38, .8); }
+
 /* ---------- toast / confete ---------- */
 .toast {
   position: fixed; left: 50%; bottom: calc(92px + env(safe-area-inset-bottom));
@@ -640,6 +652,12 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
   z-index: 50; max-width: calc(100% - 32px); text-align: center;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.has-action { display: flex; align-items: center; gap: 12px; pointer-events: auto; text-align: left; }
+.toast-btn {
+  flex: none; border: 0; border-radius: 8px; background: #22c55e; color: #fff;
+  font-weight: 800; font-size: 13px; padding: 7px 12px; white-space: nowrap;
+}
+.toast-btn:active { transform: scale(.96); }
 
 .confetti { position: fixed; inset: 0; pointer-events: none; z-index: 60; overflow: hidden; }
 .confetti i {

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Torneio da Pelada</title>
-  <meta name="description" content="Tabela do torneio de pelada: jogos com horário, placares fáceis de lançar e classificação automática — feita para o celular.">
-  <meta name="theme-color" content="#14532d">
+  <meta name="description" content="Tabela do torneio de pelada: sorteio dos times, jogos com horário, placares fáceis de lançar, cronômetro e classificação automática — feita para o celular.">
+  <meta name="theme-color" content="#0f4a2c">
   <meta name="color-scheme" content="light">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -23,6 +23,7 @@
     <main class="content">
       <section class="view is-active" id="view-jogos" data-view="jogos"></section>
       <section class="view" id="view-classificacao" data-view="classificacao"></section>
+      <section class="view" id="view-times" data-view="times"></section>
       <section class="view" id="view-mais" data-view="mais"></section>
     </main>
 
@@ -40,7 +41,14 @@
           <path d="M8 6H5.5a2.5 2.5 0 0 0 2.4 3M16 6h2.5a2.5 2.5 0 0 1-2.4 3"/>
           <path d="M12 13v3"/><path d="M8.5 20h7M10 16.5h4a1.5 1.5 0 0 1 1.5 1.5v2h-7v-2a1.5 1.5 0 0 1 1.5-1.5z"/>
         </svg>
-        <span>Classificação</span>
+        <span>Tabela</span>
+      </button>
+      <button class="nav-btn" data-tab="times" aria-label="Times e jogadores">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
+          <path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>
+        </svg>
+        <span>Times</span>
       </button>
       <button class="nav-btn" data-tab="mais" aria-label="Mais">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -55,6 +63,8 @@
   <div class="sheet" id="sheet" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <noscript>Ative o JavaScript para usar a tabela do torneio.</noscript>
+  <script src="jspdf.umd.min.js"></script>
+  <script src="report.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -7,6 +7,7 @@
   'use strict';
 
   const STORAGE_KEY = 'torneio-pelada-v1';
+  const UNDO_KEY = 'torneio-pelada-undo';   // último torneio zerado (Desfazer)
   const MIN_TEAMS = 4;       // mínimo de times
   const MAX_TEAMS = 6;       // máximo de times
   const MIN_PER_TEAM = 5;    // mínimo de jogadores por time
@@ -352,15 +353,19 @@
         ' · fim ' + fmtHM(sch.end) + '</span></div>';
   }
 
+  function bannerActionsHTML() {
+    return '<div class="banner-actions">' +
+      '<button type="button" class="btn ghost sm" data-act="pdf">📄 Relatório em PDF</button>' +
+      '<button type="button" class="btn primary sm" data-act="finalize">🏁 Finalizar torneio</button></div>';
+  }
+
   function championHTML(st) {
     const tied = st.filter((r) => r.pos === 1);
-    if (tied.length > 1) {
-      return '<div class="banner"><div class="trophy">🤝</div><div><b>Empate no topo!</b><span>' +
-        esc(tied.map((r) => r.name).join(' e ')) + ' terminaram empatados em tudo — decida no sorteio (moeda).</span></div></div>';
-    }
-    const c = st[0];
-    return '<div class="banner"><div class="trophy">🏆</div><div><b>' + esc(c.name) + ' é o campeão!</b><span>' +
-      c.pts + ' pontos · ' + c.v + 'V ' + c.e + 'E ' + c.d + 'D · saldo ' + fmtSg(c.sg) + '</span></div></div>';
+    const head = tied.length > 1
+      ? '<b>Empate no topo!</b><span>' + esc(tied.map((r) => r.name).join(' e ')) + ' terminaram empatados em tudo — decida no sorteio (moeda).</span>'
+      : '<b>' + esc(st[0].name) + ' é o campeão!</b><span>' + st[0].pts + ' pontos · ' + st[0].v + 'V ' + st[0].e + 'E ' + st[0].d + 'D · saldo ' + fmtSg(st[0].sg) + '</span>';
+    return '<div class="banner"><div class="trophy">' + (tied.length > 1 ? '🤝' : '🏆') + '</div><div class="banner-body"><div>' + head + '</div>' +
+      bannerActionsHTML() + '</div></div>';
   }
 
   function playersPills(list) {
@@ -570,8 +575,14 @@
       '<div class="card"><h2>📲 Compartilhar e backup</h2>' +
         '<button type="button" class="btn primary" data-act="share">Compartilhar classificação</button>' +
         '<div class="grid2" style="margin-top:10px"><button type="button" class="btn ghost" data-act="export">Exportar backup</button><button type="button" class="btn ghost" data-act="import">Importar backup</button></div>' +
-        '<div class="grid2" style="margin-top:10px"><button type="button" class="btn ghost danger" data-act="clear-scores">Limpar placares</button><button type="button" class="btn ghost danger" data-act="reset">Restaurar padrão</button></div>' +
+        '<div class="grid2" style="margin-top:10px"><button type="button" class="btn ghost danger" data-act="clear-scores">Limpar placares</button><button type="button" class="btn ghost danger" data-act="reset">♻️ Zerar tudo</button></div>' +
         '<input type="file" id="import-file" accept="application/json,.json" hidden>' +
+      '</div>' +
+      '<div class="card"><h2>🏁 Encerrar o torneio</h2>' +
+        '<p class="hint">Quando a pelada acabar: o app gera o <b>relatório em PDF</b> com a classificação, os times e os resultados, você envia no grupo e ele <b>zera tudo sozinho</b> para a próxima.</p>' +
+        '<button type="button" class="btn primary" data-act="finalize">🏁 Finalizar torneio</button>' +
+        '<button type="button" class="btn ghost" data-act="pdf" style="margin-top:8px">📄 Só gerar o PDF (não zera)</button>' +
+        (hasUndo() ? '<button type="button" class="btn ghost sm" data-act="undo-reset" style="margin-top:8px">↩️ Restaurar o último torneio</button>' : '') +
       '</div>' +
       '<div class="card"><h2>📋 Regras</h2><ul class="rules">' +
         '<li>' + MIN_TEAMS + ' a ' + MAX_TEAMS + ' times, todos contra todos em turno único: ' + total + ' jogos, cada time joga ' + (n - 1) + ' vezes.</li>' +
@@ -580,7 +591,7 @@
         '<li>Vitória vale ' + S.pointsWin + ' ponto' + (S.pointsWin > 1 ? 's' : '') + ', empate ' + S.pointsDraw + (S.pointsDraw === 1 ? ' ponto' : ' pontos') + ', derrota 0.</li>' +
         '<li>Desempate: saldo de gols → gols pró → confronto direto → sorteio (moeda).</li>' +
         '<li>Se atrasar, corte o tempo dos últimos jogos — nunca corte jogo ou rodada.</li>' +
-        '<li>Jogadores, sorteio e placares ficam salvos neste celular/navegador. Use "Exportar backup" para guardar ou levar para outro aparelho.</li>' +
+        '<li>Jogadores, sorteio e placares ficam salvos neste celular/navegador. Use "Exportar backup" para guardar ou levar para outro aparelho. Ao finalizar o torneio, o app gera o relatório em PDF e zera tudo.</li>' +
       '</ul></div>';
   }
 
@@ -654,6 +665,7 @@
   }
 
   function closeSheet() {
+    if (confirmFinish) { const f = confirmFinish; confirmFinish = null; f(false); return; } // confirmação aberta = "cancelar"
     sheetEl.hidden = true;
     sheetEl.innerHTML = '';
     document.body.classList.remove('sheet-open');
@@ -865,12 +877,183 @@
     reader.readAsText(file);
   }
 
+  /* ---------------- confirmação (folha) ---------------- */
+  let confirmFinish = null;
+  function askConfirm(o) {
+    return new Promise((resolve) => {
+      closeSheet();
+      let done = false;
+      const finish = (v) => { if (done) return; done = true; confirmFinish = null; resolve(v); closeSheet(); };
+      confirmFinish = finish;
+      sheetEl.innerHTML =
+        '<div class="sheet-backdrop" data-close></div>' +
+        '<div class="sheet-panel confirm" role="alertdialog" aria-modal="true" aria-label="' + esc(o.title) + '">' +
+          '<div class="sheet-handle"></div>' +
+          '<div class="confirm-icon">' + o.icon + '</div>' +
+          '<h3 class="confirm-title">' + esc(o.title) + '</h3>' +
+          '<p class="confirm-text">' + o.text + '</p>' +
+          '<div class="confirm-actions">' +
+            '<button type="button" class="btn ghost" data-cancel>' + esc(o.cancelLabel || 'Cancelar') + '</button>' +
+            '<button type="button" class="btn ' + (o.danger ? 'danger-solid' : 'primary') + '" data-ok>' + esc(o.okLabel || 'Confirmar') + '</button>' +
+          '</div></div>';
+      sheetEl.hidden = false;
+      document.body.classList.add('sheet-open');
+      sheetEl.querySelector('[data-ok]').addEventListener('click', () => finish(true));
+      sheetEl.querySelector('[data-cancel]').addEventListener('click', () => finish(false));
+      sheetEl.querySelector('.sheet-backdrop').addEventListener('click', () => finish(false));
+    });
+  }
+
+  /* ---------------- relatório em PDF ---------------- */
+  function slugify(s) {
+    return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  }
+
+  // dados do relatório: classificação, jogadores por time e resultados por rodada
+  function reportData() {
+    const S = state.settings, R = state.results;
+    const sch = buildSchedule(S);
+    const st = computeStandings(S, R, sch);
+    const played = countPlayed(sch, R), total = sch.games.length;
+    const finished = played === total && total > 0;
+    const leaders = finished ? st.filter((r) => r.pos === 1) : [];
+    const now = new Date();
+    const dateText = now.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' }) + ' · ' + pad(now.getHours()) + ':' + pad(now.getMinutes());
+    const champ = leaders.length === 1 ? leaders[0] : null;
+    return {
+      title: S.name,
+      subtitle: finished ? 'Relatório final' : 'Relatório parcial (' + played + ' de ' + total + ' jogos)',
+      dateText,
+      footer: 'Gerado pelo Torneio da Pelada',
+      meta: [
+        S.teamNames.length + ' times', total + ' jogos', S.matchMinutes + ' min por jogo',
+        'Vitória ' + S.pointsWin + ' pts · empate ' + S.pointsDraw, 'Início ' + fmtHM(sch.start) + ' · fim ' + fmtHM(sch.end),
+      ],
+      champion: champ ? { name: champ.name, line: champ.pts + ' pontos · ' + champ.v + 'V ' + champ.e + 'E ' + champ.d + 'D · saldo ' + fmtSg(champ.sg) } : null,
+      standings: st.map((r) => ({
+        pos: r.pos, name: r.name, color: colors(r.idx)[0], pts: r.pts, pj: r.pj, v: r.v, e: r.e, d: r.d, gp: r.gp, gc: r.gc, sg: r.sg,
+        champion: !!champ && r.idx === champ.idx,
+      })),
+      playersByTeam: S.teamNames.map((_, i) => ({ name: teamName(S, i), color: colors(i)[0], players: teamPlayers(S, i) })),
+      rounds: sch.rounds.map((pairs, r) => {
+        const games = sch.games.filter((g) => g.round === r + 1);
+        return {
+          label: 'Rodada ' + (r + 1) + '  ·  ' + fmtHM(games[0].start) + '–' + fmtHM(games[games.length - 1].end),
+          games: games.map((g) => {
+            const res = R[g.key];
+            return { time: fmtHM(g.start), a: teamName(S, g.a), b: teamName(S, g.b), sa: res ? res.a : null, sb: res ? res.b : null };
+          }),
+        };
+      }),
+    };
+  }
+
+  function buildPdf() {
+    const Ctor = global.jspdf && global.jspdf.jsPDF;
+    if (!Ctor || typeof global.buildReportPdf !== 'function') throw new Error('gerador de PDF não carregou — confira a conexão e recarregue a página');
+    return global.buildReportPdf(Ctor, reportData());
+  }
+
+  function pdfFile(doc) {
+    const d = new Date();
+    const name = 'Relatorio-' + (slugify(state.settings.name) || 'torneio') + '-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '.pdf';
+    return new File([doc.output('arraybuffer')], name, { type: 'application/pdf' });
+  }
+
+  function canShareFiles(file) {
+    try { return !!(navigator.share && navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { return false; }
+  }
+  function downloadFile(file) {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url; a.download = file.name; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+  }
+  // manda o PDF: compartilhar (WhatsApp etc.) quando o celular permite, senão baixa
+  function deliverPdf(file) {
+    if (canShareFiles(file)) {
+      navigator.share({ files: [file], title: state.settings.name + ' — classificação', text: 'Relatório do ' + state.settings.name })
+        .catch((e) => { if (!(e && e.name === 'AbortError')) { try { downloadFile(file); } catch (e2) { /* ignore */ } } });
+      return 'share';
+    }
+    downloadFile(file);
+    toast('📄 PDF salvo em Downloads/Arquivos: ' + file.name, { duration: 4000 });
+    return 'download';
+  }
+
+  /* ---------------- zerar / finalizar ---------------- */
+  function hasUndo() {
+    try { return !!global.localStorage.getItem(UNDO_KEY); } catch (e) { return false; }
+  }
+
+  function resetAll(snapshot, msg) {
+    state = defaultState();
+    save();
+    try { global.localStorage.setItem(UNDO_KEY, snapshot); } catch (e) { /* sem espaço */ }
+    timerReset(); timer.key = null;
+    closeSheet();
+    render(); setTab('jogos');
+    toast(msg || 'Tudo zerado para a próxima pelada.', { duration: 10000, action: { label: 'Desfazer', onClick: undoReset } });
+  }
+
+  function undoReset() {
+    let snap = null;
+    try { snap = JSON.parse(global.localStorage.getItem(UNDO_KEY) || 'null'); } catch (e) { snap = null; }
+    if (!snap) { toast('Nada para desfazer'); return; }
+    state = normalize(snap);
+    save();
+    try { global.localStorage.removeItem(UNDO_KEY); } catch (e) { /* ignore */ }
+    render(); setTab('jogos');
+    toast('Torneio restaurado ✓');
+  }
+
+  // Finalizar: gera o PDF (compartilhar/baixar) e só então zera tudo
+  async function finalizeTournament() {
+    const sch = buildSchedule(state.settings);
+    const pending = sch.games.length - countPlayed(sch, state.results);
+    const ok = await askConfirm({
+      icon: '🏁', title: 'Finalizar o torneio?', okLabel: 'Gerar PDF e zerar', cancelLabel: 'Agora não',
+      text: 'O app gera o <b>relatório em PDF</b> (classificação, times e resultados) para você enviar no grupo da pelada. ' +
+        'Em seguida ele <b>zera tudo sozinho</b> — jogadores, times, sorteio e placares — deixando tudo pronto para a próxima.' +
+        (pending > 0 ? '<br><br>⚠️ Ainda falta(m) <b>' + pending + ' jogo(s)</b> sem placar: o relatório sai como parcial.' : '') +
+        '<br><br>Se tocar por engano, dá pra <b>desfazer</b> no aviso que aparece depois.',
+    });
+    if (!ok) return;
+    let file;
+    try { file = pdfFile(buildPdf()); }
+    catch (e) { global.alert('Não consegui gerar o PDF (' + e.message + '). Nada foi apagado.'); return; }
+    const snapshot = JSON.stringify(state);
+    if (canShareFiles(file)) {
+      try {
+        await navigator.share({ files: [file], title: state.settings.name + ' — classificação', text: 'Relatório do ' + state.settings.name });
+      } catch (e) {
+        if (e && e.name === 'AbortError') { toast('Relatório não enviado. Nada foi apagado — toque em Finalizar de novo quando quiser.', { duration: 4500 }); return; }
+        try { downloadFile(file); } catch (e2) { /* ignore */ }
+      }
+    } else {
+      try { downloadFile(file); } catch (e) { /* ignore */ }
+    }
+    resetAll(snapshot, '🏁 Torneio finalizado! Relatório gerado e tudo zerado para a próxima.');
+  }
+
   /* ---------------- toast / confete ---------------- */
-  function toast(msg) {
-    toastEl.textContent = msg;
+  // toast com botão opcional (ex.: "Desfazer")
+  function toast(msg, opts) {
+    opts = opts || {};
+    toastEl.className = 'toast' + (opts.action ? ' has-action' : '');
+    toastEl.innerHTML = '<span>' + esc(msg) + '</span>' +
+      (opts.action ? '<button type="button" class="toast-btn">' + esc(opts.action.label) + '</button>' : '');
+    if (opts.action) toastEl.querySelector('.toast-btn').addEventListener('click', () => { hideToast(); opts.action.onClick(); });
+    void toastEl.offsetWidth; // reinicia a transição
     toastEl.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+    toastTimer = setTimeout(hideToast, opts.duration || 2200);
+  }
+  function hideToast() {
+    toastEl.classList.remove('show');
+    clearTimeout(toastTimer);
+    toastTimer = null;
   }
   function confetti() {
     const wrap = document.createElement('div');
@@ -948,10 +1131,17 @@
         }
         break;
       case 'reset':
-        if (global.confirm('Restaurar todos os ajustes, jogadores e placares?')) {
-          state = defaultState(); save(); render(); toast('Tudo restaurado');
-        }
+        askConfirm({
+          icon: '♻️', title: 'Zerar tudo?', danger: true, okLabel: 'Zerar tudo',
+          text: 'Jogadores, times, sorteio, placares e ajustes voltam ao padrão. Se tocar por engano, use <b>Desfazer</b> no aviso que aparece depois.',
+        }).then((ok) => { if (ok) resetAll(JSON.stringify(state), 'Tudo zerado para a próxima pelada.'); });
         break;
+      case 'pdf':
+        try { deliverPdf(pdfFile(buildPdf())); }
+        catch (e) { toast('Não consegui gerar o PDF: ' + e.message, { duration: 4000 }); }
+        break;
+      case 'finalize': finalizeTournament(); break;
+      case 'undo-reset': undoReset(); break;
       default: break;
     }
   }

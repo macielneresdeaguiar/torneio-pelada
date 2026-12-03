@@ -8,8 +8,9 @@ Site estilo app para organizar um **campeonato de pelada de pontos corridos em 1
 - **Cronômetro** — 8 minutos (configurável) com apito e vibração no fim; mantém a tela do celular ligada enquanto roda (quando o navegador permite) e marca o jogo como **AO VIVO**.
 - **Classificação automática** — pontos, vitórias, empates, saldo; desempate por saldo → gols pró → confronto direto. Pódio com 🥇🥈🥉 e 🏆 campeão com confete.
 - **Compartilhar** — manda a classificação, o próximo jogo com os jogadores e os times formatados para o WhatsApp (ou copia).
+- **Finalizar torneio + relatório em PDF** — quando a pelada acaba, o botão **🏁 Finalizar torneio** (no aviso de campeão ou em **Mais**) gera um **PDF com a classificação final, o campeão, os jogadores de cada time e todos os resultados por rodada**, abre o compartilhar do celular (WhatsApp, e-mail…) — ou baixa o arquivo — e **zera tudo sozinho** para a próxima pelada. Deu arrependimento? O aviso tem **Desfazer** (10 s) e em **Mais** fica um **Restaurar último torneio finalizado**. Dá pra gerar só o PDF (**📄**) sem zerar, e **♻️ Zerar tudo** em **Mais** limpa o app a qualquer hora.
 - **Backup** — exporta/importa um arquivo `.json`.
-- **Ajustes** — nome do torneio, quantidade de times (4 a 10), nomes, horário de início, minutos por jogo, troca e pontuação. Avisa se a duração passa do tempo disponível.
+- **Ajustes** — nome do torneio, quantidade de times (4 a 6), nomes, horário de início, minutos por jogo, troca e pontuação. Avisa se a duração passa do tempo disponível.
 - Instalável na tela inicial (PWA) e funciona offline depois da primeira abertura.
 
 Tudo é **estático** (HTML + CSS + JavaScript puro, sem build, sem backend). Os dados ficam salvos no `localStorage` do navegador do aparelho que lança os placares.
@@ -65,7 +66,9 @@ Abra o site no Chrome (Android) → menu ⋮ → **Adicionar à tela inicial**. 
 ```
 index.html             página única
 styles.css             visual (cores em :root)
-app.js                 lógica + interface (tabela, sorteio, placares, classificação, cronômetro)
+app.js                 lógica + interface (tabela, sorteio, placares, classificação, cronômetro, finalizar)
+report.js              monta o relatório em PDF (classificação, times, resultados)
+jspdf.umd.min.js   jsPDF 2.5.2 — gera o PDF no navegador, sem servidor
 manifest.webmanifest   configuração PWA
 icon.svg / icon-*.png  ícones
 render.yaml            blueprint do Render
@@ -75,4 +78,5 @@ render.yaml            blueprint do Render
 
 - **Cores**: edite as variáveis no início de `styles.css` (`:root`).
 - **Padrões** (times, horário, minutos): função `defaultState()` em `app.js`, ou use a aba **Mais** direto no site.
-- **Quantidade de times**: 4 a 10, todos contra todos em 1 campo. Com número ímpar de times, cada rodada tem um time de folga.
+- **Quantidade de times**: 4 a 6, todos contra todos em 1 campo. Com número ímpar de times, cada rodada tem um time de folga.
+- **Relatório em PDF**: layout em `report.js` (A4, fonte Helvetica, cores no topo do arquivo).
