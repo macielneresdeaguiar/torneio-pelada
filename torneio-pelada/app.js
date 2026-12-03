@@ -7,8 +7,10 @@
   'use strict';
 
   const STORAGE_KEY = 'torneio-pelada-v1';
-  const MIN_TEAMS = 4;
-  const MAX_TEAMS = 10;
+  const MIN_TEAMS = 4;       // mínimo de times
+  const MAX_TEAMS = 6;       // máximo de times
+  const MIN_PER_TEAM = 5;    // mínimo de jogadores por time
+  const MAX_PLAYERS = 36;    // máximo de jogadores
 
   const PALETTE = [
     ['#16a34a', '#15803d'], ['#2563eb', '#1d4ed8'], ['#f59e0b', '#d97706'], ['#dc2626', '#b91c1c'],
@@ -21,6 +23,8 @@
       settings: {
         name: 'Copa da Pelada',
         teamNames: ['Time 1', 'Time 2', 'Time 3', 'Time 4', 'Time 5', 'Time 6'],
+        players: [],
+        teamPlayers: [[], [], [], [], [], []],
         startTime: '09:00',
         matchMinutes: 8,
         transitionMinutes: 2,
@@ -50,12 +54,21 @@
   const matchKey = (a, b) => Math.min(a, b) + '-' + Math.max(a, b);
   const colors = (i) => PALETTE[i % PALETTE.length];
   const avStyle = (i) => { const c = colors(i); return '--c1:' + c[0] + ';--c2:' + c[1]; };
+  const cleanName = (p) => String(p == null ? '' : p).replace(/\s+/g, ' ').trim().slice(0, 40);
+  const uniq = (arr) => { const seen = new Set(); const out = []; for (const x of arr) { if (!seen.has(x)) { seen.add(x); out.push(x); } } return out; };
   const initials = (name) => {
     const w = String(name || '?').trim().split(/\s+/).filter(Boolean);
     if (!w.length) return '?';
     return (w.length >= 2 ? w[0][0] + w[1][0] : w[0].slice(0, 2)).toUpperCase();
   };
   const teamName = (S, i) => (S.teamNames[i] || '').trim() || 'Time ' + (i + 1);
+  const teamPlayers = (S, i) => (Array.isArray(S.teamPlayers) && Array.isArray(S.teamPlayers[i])) ? S.teamPlayers[i] : [];
+  // cor estável por nome de jogador (pra diferenciar as bolinhas)
+  const playerColor = (name) => {
+    let h = 0;
+    for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return PALETTE[h % PALETTE.length];
+  };
 
   /* ---------------- lógica pura (testável no Node) ---------------- */
 
@@ -150,6 +163,91 @@
     return rows;
   }
 
+  /* ---- jogadores e sorteio ---- */
+  function shuffle(arr, rnd) {
+    const r = rnd || Math.random;
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(r() * (i + 1));
+      const t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+
+  // Tamanhos "redondos": com 33 jogadores em 6 times → [6,6,6,5,5,5] (ninguém com menos de 5).
+  function teamSizes(count, teamCount) {
+    const base = Math.floor(count / teamCount);
+    const rem = count % teamCount;
+    return Array.from({ length: teamCount }, (_, t) => base + (t < rem ? 1 : 0));
+  }
+
+  // Sorteia os jogadores entre os times de forma equilibrada: a diferença máxima
+  // entre times é 1 jogador, e quais times ficam com o jogador a mais também é sorteado.
+  function drawTeams(players, teamCount, rnd) {
+    const sh = shuffle(players.filter(Boolean), rnd);
+    const sizes = shuffle(teamSizes(sh.length, teamCount), rnd);
+    const teams = [];
+    let k = 0;
+    for (let t = 0; t < teamCount; t++) {
+      teams.push(sh.slice(k, k + sizes[t]));
+      k += sizes[t];
+    }
+    return teams;
+  }
+
+  // Coloca cada nome no time que tem menos jogadores (empate: o primeiro).
+  function distribute(teams, names, rnd) {
+    const t = teams.map((x) => x.slice());
+    for (const n of shuffle(names, rnd)) {
+      let best = 0;
+      for (let i = 1; i < t.length; i++) if (t[i].length < t[best].length) best = i;
+      t[best].push(n);
+    }
+    return t;
+  }
+
+  const unassignedPlayers = (players, teams) => {
+    const set = new Set(teams.flat());
+    return players.filter((p) => !set.has(p));
+  };
+
+  function parsePlayers(text) {
+    return uniq(String(text == null ? '' : text).split(/\r?\n|,|;|•|\t/).map(cleanName).filter(Boolean));
+  }
+
+  const plural = (n, s, p) => n + ' ' + (n === 1 ? s : p);
+
+  // "3 times com 6 e 3 com 5"
+  function sizesSummary(count, teamCount) {
+    const base = Math.floor(count / teamCount), rem = count % teamCount;
+    if (rem === 0) return plural(teamCount, 'time', 'times') + ' com ' + base;
+    return plural(rem, 'time', 'times') + ' com ' + (base + 1) + ' e ' + plural(teamCount - rem, 'time', 'times') + ' com ' + base;
+  }
+
+  // Regras: até MAX_PLAYERS jogadores; cada time com pelo menos MIN_PER_TEAM.
+  function playersStatus(S) {
+    const n = S.teamNames.length, count = S.players.length;
+    const min = n * MIN_PER_TEAM;
+    const feasible = Math.min(MAX_TEAMS, Math.floor(count / MIN_PER_TEAM));
+    const canDraw = count > 0 && count >= min && count <= MAX_PLAYERS;
+    let cls = 'ok', msg = '';
+    if (count === 0) {
+      cls = 'info';
+      msg = 'Cole a lista ou adicione os jogadores. Mínimo de ' + (MIN_TEAMS * MIN_PER_TEAM) + ' (' + MIN_TEAMS + ' times × ' + MIN_PER_TEAM + '), máximo de ' + MAX_PLAYERS + '.';
+    } else if (count > MAX_PLAYERS) {
+      const extra = count - MAX_PLAYERS;
+      cls = 'warn';
+      msg = '⚠️ Máximo de ' + MAX_PLAYERS + ' jogadores — tire ' + plural(extra, 'nome', 'nomes') + ' da lista.';
+    } else if (count < min) {
+      cls = 'warn';
+      msg = '⚠️ ' + n + ' times precisam de pelo menos ' + min + ' jogadores (' + MIN_PER_TEAM + ' em cada). Faltam ' + (min - count) + '.' +
+        (feasible >= MIN_TEAMS ? ' <button type="button" class="link-btn" data-act="fix-teams">Usar ' + feasible + ' times</button>' : '');
+    } else {
+      msg = '✅ ' + count + ' jogadores em ' + n + ' times → ' + sizesSummary(count, n) + '.';
+    }
+    return { cls, msg, canDraw, feasible };
+  }
+
   function normalize(raw) {
     const d = defaultState();
     const s = raw && raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
@@ -158,9 +256,14 @@
       : d.settings.teamNames.slice();
     while (names.length < MIN_TEAMS) names.push('Time ' + (names.length + 1));
     if (names.length > MAX_TEAMS) names.length = MAX_TEAMS;
+    const players = Array.isArray(s.players) ? uniq(s.players.map(cleanName).filter(Boolean)).slice(0, MAX_PLAYERS) : [];
+    const tpRaw = Array.isArray(s.teamPlayers) ? s.teamPlayers : [];
+    const tp = names.map((_, i) => (Array.isArray(tpRaw[i]) ? uniq(tpRaw[i].map(cleanName).filter(Boolean)) : []));
     const settings = {
       name: typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 40) : d.settings.name,
       teamNames: names,
+      players,
+      teamPlayers: tp,
       startTime: typeof s.startTime === 'string' && /^\d{1,2}:\d{2}$/.test(s.startTime) ? s.startTime : d.settings.startTime,
       matchMinutes: clamp(toInt(s.matchMinutes, d.settings.matchMinutes), 1, 60),
       transitionMinutes: clamp(toInt(s.transitionMinutes, d.settings.transitionMinutes), 0, 20),
@@ -177,7 +280,11 @@
     return { settings, results };
   }
 
-  const api = { defaultState, normalize, generateRounds, buildSchedule, computeStandings, countPlayed, nextGame, matchKey, fmtHM, fmtDur, parseHM };
+  const api = {
+    defaultState, normalize, generateRounds, buildSchedule, computeStandings, countPlayed, nextGame, matchKey,
+    fmtHM, fmtDur, parseHM, drawTeams, distribute, unassignedPlayers, parsePlayers, shuffle, teamSizes,
+    sizesSummary, playersStatus, MIN_TEAMS, MAX_TEAMS, MIN_PER_TEAM, MAX_PLAYERS,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
 
@@ -188,15 +295,16 @@
   const topbar = $('#topbar');
   const viewJogos = $('#view-jogos');
   const viewClassificacao = $('#view-classificacao');
+  const viewTimes = $('#view-times');
   const viewMais = $('#view-mais');
   const nav = $('#nav');
   const sheetEl = $('#sheet');
   const toastEl = $('#toast');
 
   const ICON = {
-    play: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
-    pause: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
-    reset: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>',
+    play: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+    reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>',
   };
 
   function load() {
@@ -212,6 +320,7 @@
   let showGoals = false;      // colunas GP/GC na classificação
   let celebrated = false;     // confete só uma vez
   let toastTimer = null;
+  let playersChangeTimer = null;
 
   /* ---------------- render ---------------- */
   function render() {
@@ -219,6 +328,7 @@
     renderHeader(sch);
     renderJogos(sch);
     renderClassificacao(sch);
+    renderTimes();
     renderMais(sch);
     maybeCelebrate(sch);
   }
@@ -229,10 +339,12 @@
     const total = sch.games.length;
     const pct = total ? Math.round((played / total) * 100) : 0;
     const next = nextGame(sch, state.results);
+    const drawn = S.teamPlayers.some((t) => t.length);
     topbar.innerHTML =
-      '<div class="brand"><div class="ball">⚽</div><div style="min-width:0">' +
+      '<div class="brand"><div class="ball">⚽</div><div class="brand-txt">' +
         '<h1>' + esc(S.name) + '</h1>' +
-        '<div class="sub">' + S.teamNames.length + ' times · 1 campo · ' + total + ' jogos · todos contra todos</div>' +
+        '<div class="chips-row"><span class="hchip">' + S.teamNames.length + ' times</span><span class="hchip">' + total +
+          ' jogos</span><span class="hchip">1 campo</span>' + (drawn ? '<span class="hchip gold">🎰 times sorteados</span>' : '') + '</div>' +
       '</div></div>' +
       '<div class="progress"><i style="width:' + pct + '%"></i></div>' +
       '<div class="progress-label"><span>' + played + ' de ' + total + ' jogos</span><span>' +
@@ -251,39 +363,105 @@
       c.pts + ' pontos · ' + c.v + 'V ' + c.e + 'E ' + c.d + 'D · saldo ' + fmtSg(c.sg) + '</span></div></div>';
   }
 
+  function playersPills(list) {
+    if (!list.length) return '<div class="hero-players none">sem lista de jogadores</div>';
+    return '<div class="hero-players">' + list.map((p) => '<span>' + esc(p) + '</span>').join('') + '</div>';
+  }
+
+  function stackHTML(list) {
+    if (!list || !list.length) return '';
+    const shown = list.slice(0, 6);
+    let html = '<div class="stack" aria-hidden="true">';
+    shown.forEach((p) => { const c = playerColor(p); html += '<span style="--c1:' + c[0] + ';--c2:' + c[1] + '">' + esc(initials(p)) + '</span>'; });
+    if (list.length > 6) html += '<span class="more">+' + (list.length - 6) + '</span>';
+    return html + '</div>';
+  }
+
+  function heroHTML(g) {
+    const S = state.settings;
+    const nA = teamName(S, g.a), nB = teamName(S, g.b);
+    const cA = colors(g.a), cB = colors(g.b);
+    const live = timer.key === g.key && timer.running;
+    const showSec = timer.key === g.key ? timer.remaining : S.matchMinutes * 60;
+    return '<div class="hero' + (live ? ' is-live' : '') + '" data-match="' + g.key + '" style="--ca1:' + cA[0] + ';--ca2:' + cA[1] + ';--cb1:' + cB[0] + ';--cb2:' + cB[1] + '">' +
+      '<div class="hero-top"><span class="hero-label">' + (live ? 'AO VIVO' : 'PRÓXIMO JOGO') + '</span>' +
+        '<span class="hero-time">Rodada ' + g.round + ' · ' + fmtHM(g.start) + '</span>' +
+        '<button type="button" class="hero-timer' + (live ? ' running' : '') + '" data-timer="' + g.key + '" aria-label="' + (live ? 'Pausar' : 'Iniciar') + ' cronômetro">' +
+          '<span class="ht-ico">' + (live ? ICON.pause : ICON.play) + '</span><span data-timer-time>' + fmtTimer(showSec) + '</span></button></div>' +
+      '<div class="hero-teams">' +
+        '<div class="hero-team"><span class="avatar xl" style="' + avStyle(g.a) + '">' + esc(initials(nA)) + '</span><b>' + esc(nA) + '</b>' + playersPills(teamPlayers(S, g.a)) + '</div>' +
+        '<div class="hero-vs">VS</div>' +
+        '<div class="hero-team"><span class="avatar xl" style="' + avStyle(g.b) + '">' + esc(initials(nB)) + '</span><b>' + esc(nB) + '</b>' + playersPills(teamPlayers(S, g.b)) + '</div>' +
+      '</div></div>';
+  }
+
+  /* ---- cadastro de jogadores + sorteio (aparece na 1ª tela e na aba Times) ---- */
+  function playersCardHTML() {
+    const S = state.settings;
+    const hasDraw = S.teamPlayers.some((t) => t.length);
+    const st = playersStatus(S);
+    let seg = '';
+    for (let v = MIN_TEAMS; v <= MAX_TEAMS; v++) {
+      seg += '<button type="button" class="seg-btn' + (v === S.teamNames.length ? ' is-active' : '') + '" data-teams="' + v + '" aria-pressed="' + (v === S.teamNames.length) + '">' + v + '</button>';
+    }
+    return '<div class="card players-card' + (hasDraw ? '' : ' first') + '">' +
+      '<h2>' + (hasDraw ? '✍️ Jogadores presentes' : '🎰 Monte os times') + '</h2>' +
+      (hasDraw ? '' : '<p class="hint" style="margin-bottom:10px">Cole os nomes (um por linha) ou adicione um a um, escolha quantos times e sorteie. Cada time fica com pelo menos ' + MIN_PER_TEAM + ' jogadores.</p>') +
+      '<textarea class="players-input" data-players rows="' + (hasDraw ? 6 : 7) + '" placeholder="João\nPedro\nAna\nCarlos\n..." aria-label="Lista de jogadores">' + esc(S.players.join('\n')) + '</textarea>' +
+      '<form class="add-player" data-add-pool><input type="text" maxlength="40" placeholder="＋ Adicionar jogador" aria-label="Adicionar jogador à lista"><button class="tbtn primary" type="submit" aria-label="Adicionar">＋</button></form>' +
+      '<div class="players-row"><div class="players-meta" style="margin:0"><b>' + S.players.length + '</b>/' + MAX_PLAYERS + ' jogadores</div>' +
+        '<div class="seg" role="group" aria-label="Quantidade de times">' + seg + '<span class="seg-label">times</span></div></div>' +
+      '<div class="players-msg ' + st.cls + '">' + st.msg + '</div>' +
+      '<button type="button" class="btn primary" data-act="draw"' + (st.canDraw ? '' : ' disabled') + '>🎰 Sortear times</button>' +
+      (hasDraw ? '<button type="button" class="btn ghost danger sm" data-act="clear-teams" style="margin-top:8px">Limpar sorteio</button>' : '') +
+      '</div>';
+  }
+
+  // atualiza só contador/aviso/botão enquanto a pessoa digita (sem redesenhar o textarea)
+  function updatePlayersCardLive(card) {
+    const S = state.settings;
+    const st = playersStatus(S);
+    const meta = card.querySelector('.players-meta');
+    if (meta) meta.innerHTML = '<b>' + S.players.length + '</b>/' + MAX_PLAYERS + ' jogadores';
+    const msg = card.querySelector('.players-msg');
+    if (msg) { msg.className = 'players-msg ' + st.cls; msg.innerHTML = st.msg; }
+    const btn = card.querySelector('[data-act="draw"]');
+    if (btn) btn.disabled = !st.canDraw;
+  }
+
   function renderJogos(sch) {
     const S = state.settings, R = state.results;
     const next = nextGame(sch, R);
     const played = countPlayed(sch, R);
     const finished = played === sch.games.length && sch.games.length > 0;
+    const hasDraw = S.teamPlayers.some((t) => t.length);
     let html = '';
     if (finished) html += championHTML(computeStandings(S, R, sch));
-    else if (next) {
-      html += '<div class="next-banner">▶ Próximo jogo: <b>' + esc(teamName(S, next.a)) + ' × ' +
-        esc(teamName(S, next.b)) + '</b> às ' + fmtHM(next.start) + '</div>';
-    }
+    else if (!hasDraw) html += playersCardHTML();      // 1ª tela: cadastrar e sortear
+    else if (next) html += heroHTML(next);
     sch.rounds.forEach((pairs, r) => {
       const games = sch.games.filter((g) => g.round === r + 1);
       if (!games.length) return;
-      html += '<div class="round"><div class="round-head"><span><b>Rodada ' + (r + 1) + '</b> · ' + games.length +
-        ' jogo' + (games.length > 1 ? 's' : '') + '</span><span>' + fmtHM(games[0].start) + ' – ' + fmtHM(games[games.length - 1].end) + '</span></div>';
+      html += '<div class="round"><div class="round-head"><b>Rodada ' + (r + 1) + '</b><span>' + games.length +
+        ' jogo' + (games.length > 1 ? 's' : '') + ' · ' + fmtHM(games[0].start) + '–' + fmtHM(games[games.length - 1].end) + '</span></div>';
       for (const g of games) {
         const res = R[g.key];
         const isNext = !!(next && next.key === g.key);
         const isLive = timer.key === g.key && timer.running;
-        const cls = 'match' + (res ? ' done' : '') + (isNext ? ' next' : '') + (isLive ? ' live' : '');
+        const cls = 'match' + (res ? ' done' : '') + (isNext ? ' next' : '') + (isLive ? ' is-live' : '');
         const status = isLive
           ? '<span class="live"><i></i>' + fmtTimer(timer.remaining) + '</span>'
           : res ? '<span class="status done">✓ Finalizado</span>'
           : isNext ? '<span class="status next">Próximo</span>' : '';
         const aWin = res && res.a > res.b, bWin = res && res.b > res.a;
         const nA = teamName(S, g.a), nB = teamName(S, g.b);
-        html += '<button class="' + cls + '" data-match="' + g.key + '" aria-label="' + esc(nA) + ' contra ' + esc(nB) + ', ' + fmtHM(g.start) + '">' +
+        const cA = colors(g.a), cB = colors(g.b);
+        html += '<button type="button" class="' + cls + '" data-match="' + g.key + '" style="--ca1:' + cA[0] + ';--ca2:' + cA[1] + ';--cb1:' + cB[0] + ';--cb2:' + cB[1] + '" aria-label="' + esc(nA) + ' contra ' + esc(nB) + ', ' + fmtHM(g.start) + '">' +
           '<div class="match-top"><span class="chip time">' + fmtHM(g.start) + '</span><span class="chip">R' + g.round + '</span>' + status + '</div>' +
           '<div class="match-body">' +
-            '<div class="team a"><span class="avatar" style="' + avStyle(g.a) + '">' + esc(initials(nA)) + '</span><span class="tname ' + (aWin ? 'win' : res ? 'lose' : '') + '">' + esc(nA) + '</span></div>' +
+            '<div class="team a"><span class="avatar" style="' + avStyle(g.a) + '">' + esc(initials(nA)) + '</span><div class="tcol"><span class="tname ' + (aWin ? 'win' : res ? 'lose' : '') + '">' + esc(nA) + '</span>' + stackHTML(teamPlayers(S, g.a)) + '</div></div>' +
             '<div class="score ' + (res ? '' : 'pending') + '"><span class="s">' + (res ? res.a : '–') + '</span><span class="sep">×</span><span class="s">' + (res ? res.b : '–') + '</span></div>' +
-            '<div class="team b"><span class="tname ' + (bWin ? 'win' : res ? 'lose' : '') + '">' + esc(nB) + '</span><span class="avatar" style="' + avStyle(g.b) + '">' + esc(initials(nB)) + '</span></div>' +
+            '<div class="team b"><div class="tcol"><span class="tname ' + (bWin ? 'win' : res ? 'lose' : '') + '">' + esc(nB) + '</span>' + stackHTML(teamPlayers(S, g.b)) + '</div><span class="avatar" style="' + avStyle(g.b) + '">' + esc(initials(nB)) + '</span></div>' +
           '</div></button>';
       }
       html += '</div>';
@@ -297,6 +475,7 @@
     const played = countPlayed(sch, R);
     const finished = played === sch.games.length && sch.games.length > 0;
     const leaders = st.filter((r) => r.pos === 1);
+    const maxPts = Math.max(1, ...st.map((r) => r.pts));
     let head = '';
     if (finished) head += championHTML(st);
     else {
@@ -307,20 +486,55 @@
       '<div class="gx">GP</div><div class="gx">GC</div><div>SG</div></div>';
     let rows = '';
     for (const r of st) {
-      const lead = r.pos === 1 && r.pj > 0;
-      rows += '<div class="st-row' + (lead ? ' leader' : '') + '">' +
-        '<div class="pos' + (lead ? ' gold' : '') + '">' + (finished && r.pos === 1 ? '👑' : r.pos) + '</div>' +
+      const hasPts = r.pj > 0;
+      const lead = r.pos === 1 && hasPts;
+      const second = r.pos === 2 && hasPts, third = r.pos === 3 && hasPts;
+      const posLabel = lead ? '🥇' : second ? '🥈' : third ? '🥉' : r.pos;
+      const width = Math.round((r.pts / maxPts) * 100);
+      rows += '<div class="st-row' + (lead ? ' leader' : second ? ' second' : third ? ' third' : '') + '">' +
+        '<div class="pos' + (lead ? ' gold' : '') + '">' + posLabel + '</div>' +
         '<div class="st-team"><span class="avatar sm" style="' + avStyle(r.idx) + '">' + esc(initials(r.name)) + '</span><span class="st-name">' + esc(r.name) + '</span></div>' +
         '<div class="st-num pts">' + r.pts + '</div><div class="st-num">' + r.pj + '</div><div class="st-num">' + r.v + '</div>' +
         '<div class="st-num">' + r.e + '</div><div class="st-num">' + r.d + '</div>' +
         '<div class="st-num gx">' + r.gp + '</div><div class="st-num gx">' + r.gc + '</div>' +
-        '<div class="st-num">' + fmtSg(r.sg) + '</div></div>';
+        '<div class="st-num">' + fmtSg(r.sg) + '</div>' +
+        '<i class="st-bar" style="width:' + width + '%"></i></div>';
     }
     viewClassificacao.innerHTML = head +
       '<div class="standings' + (showGoals ? ' show-goals' : '') + '">' + cols + rows + '</div>' +
       '<div class="legend">Pts = pontos · J = jogos · V/E/D = vitórias, empates e derrotas · SG = saldo de gols. ' +
       'Desempate: saldo → gols pró → confronto direto → sorteio. ' +
-      '<button class="link-btn" data-toggle="goals">' + (showGoals ? 'Ocultar gols' : 'Mostrar gols pró/contragols') + '</button></div>';
+      '<button type="button" class="link-btn" data-toggle="goals">' + (showGoals ? 'Ocultar gols' : 'Mostrar gols pró/contragols') + '</button></div>';
+  }
+
+  const pillStyle = (p) => { const c = playerColor(p); return '--c1:' + c[0] + ';--c2:' + c[1]; };
+
+  function renderTimes() {
+    const S = state.settings;
+    const teams = S.teamPlayers.map((t) => t.slice());
+    const unassigned = unassignedPlayers(S.players, teams);
+    let html = playersCardHTML();
+    if (unassigned.length) {
+      html += '<div class="card warn"><h2>⚠️ Sem time (' + unassigned.length + ')</h2><div class="team-card-body" style="padding:0">' +
+        unassigned.map((p) => '<span class="pill"><i style="' + pillStyle(p) + '">' + esc(initials(p)) + '</i><span class="pname">' + esc(p) + '</span>' +
+          '<button type="button" class="pill-x" data-pool-remove="' + esc(p) + '" aria-label="Tirar ' + esc(p) + ' da lista">×</button></span>').join('') +
+        '</div><button type="button" class="btn ghost sm" data-act="distribute" style="margin-top:12px">Distribuir entre os times</button></div>';
+    }
+    teams.forEach((players, i) => {
+      const c = colors(i);
+      const name = teamName(S, i);
+      html += '<div class="team-card">' +
+        '<div class="team-card-head" style="--c1:' + c[0] + ';--c2:' + c[1] + '"><span class="avatar lg" style="' + avStyle(i) + '">' + esc(initials(name)) + '</span>' +
+          '<div style="min-width:0"><b>' + esc(name) + '</b><small>' + players.length + ' jogador' + (players.length === 1 ? '' : 'es') + '</small></div></div>' +
+        '<div class="team-card-body">' +
+          (players.length
+            ? players.map((p) => '<span class="pill"><i style="' + pillStyle(p) + '">' + esc(initials(p)) + '</i><span class="pname">' + esc(p) + '</span>' +
+                '<button type="button" class="pill-x" data-remove-team="' + i + '" data-remove-name="' + esc(p) + '" aria-label="Tirar ' + esc(p) + ' do time">×</button></span>').join('')
+            : '<p class="hint" style="margin:0;width:100%">Nenhum jogador sorteado ainda.</p>') +
+          '<form class="add-player" data-add-team="' + i + '"><input type="text" maxlength="40" placeholder="＋ Adicionar jogador" aria-label="Adicionar jogador em ' + esc(name) + '"><button class="tbtn primary" type="submit" aria-label="Adicionar">＋</button></form>' +
+        '</div></div>';
+    });
+    viewTimes.innerHTML = html;
   }
 
   function renderMais(sch) {
@@ -341,7 +555,7 @@
       '<div class="card"><h2>⚙️ Ajustes do torneio</h2>' +
         '<label class="field"><span>Nome do torneio</span><input type="text" maxlength="40" data-set="name" value="' + esc(S.name) + '"></label>' +
         '<div class="grid2">' +
-          '<label class="field"><span>Quantidade de times</span><select data-set="teamCount">' + opts + '</select></label>' +
+          '<label class="field"><span>Quantidade de times (4 a 6)</span><select data-set="teamCount">' + opts + '</select></label>' +
           '<label class="field"><span>Início</span><input type="time" data-set="startTime" value="' + esc(S.startTime) + '"></label>' +
           '<label class="field"><span>Minutos por jogo</span><input type="number" inputmode="numeric" min="1" max="60" data-set="matchMinutes" value="' + S.matchMinutes + '"></label>' +
           '<label class="field"><span>Minutos de troca</span><input type="number" inputmode="numeric" min="0" max="20" data-set="transitionMinutes" value="' + S.transitionMinutes + '"></label>' +
@@ -352,20 +566,21 @@
           ' · duração <b>' + fmtDur(dur) + '</b> ' + (ok ? '✅ cabe em ' + fmtDur(S.availableMinutes) : '⚠️ passa de ' + fmtDur(S.availableMinutes) + ' em ' + fmtDur(dur - S.availableMinutes)) + '</div>' +
         '<label class="field" style="margin-top:12px"><span>Tempo disponível para o torneio (min)</span><input type="number" inputmode="numeric" min="10" max="1440" data-set="availableMinutes" value="' + S.availableMinutes + '"></label>' +
       '</div>' +
-      '<div class="card"><h2>👥 Times</h2>' + teamInputs + '</div>' +
+      '<div class="card"><h2>🏷️ Nomes dos times</h2>' + teamInputs + '</div>' +
       '<div class="card"><h2>📲 Compartilhar e backup</h2>' +
-        '<button class="btn primary" data-act="share">Compartilhar classificação</button>' +
-        '<div class="grid2" style="margin-top:10px"><button class="btn ghost" data-act="export">Exportar backup</button><button class="btn ghost" data-act="import">Importar backup</button></div>' +
-        '<div class="grid2" style="margin-top:10px"><button class="btn ghost danger" data-act="clear-scores">Limpar placares</button><button class="btn ghost danger" data-act="reset">Restaurar padrão</button></div>' +
+        '<button type="button" class="btn primary" data-act="share">Compartilhar classificação</button>' +
+        '<div class="grid2" style="margin-top:10px"><button type="button" class="btn ghost" data-act="export">Exportar backup</button><button type="button" class="btn ghost" data-act="import">Importar backup</button></div>' +
+        '<div class="grid2" style="margin-top:10px"><button type="button" class="btn ghost danger" data-act="clear-scores">Limpar placares</button><button type="button" class="btn ghost danger" data-act="reset">Restaurar padrão</button></div>' +
         '<input type="file" id="import-file" accept="application/json,.json" hidden>' +
       '</div>' +
       '<div class="card"><h2>📋 Regras</h2><ul class="rules">' +
-        '<li>Todos contra todos em turno único: ' + total + ' jogos, cada time joga ' + (n - 1) + ' vezes.</li>' +
+        '<li>' + MIN_TEAMS + ' a ' + MAX_TEAMS + ' times, todos contra todos em turno único: ' + total + ' jogos, cada time joga ' + (n - 1) + ' vezes.</li>' +
+        '<li>Até ' + MAX_PLAYERS + ' jogadores, com no mínimo ' + MIN_PER_TEAM + ' por time. O sorteio equilibra: a diferença entre times é de no máximo 1 jogador.</li>' +
         '<li>' + S.matchMinutes + ' min por jogo em tempo único + ' + S.transitionMinutes + ' min de troca, em 1 campo, sempre no horário marcado.</li>' +
         '<li>Vitória vale ' + S.pointsWin + ' ponto' + (S.pointsWin > 1 ? 's' : '') + ', empate ' + S.pointsDraw + (S.pointsDraw === 1 ? ' ponto' : ' pontos') + ', derrota 0.</li>' +
         '<li>Desempate: saldo de gols → gols pró → confronto direto → sorteio (moeda).</li>' +
         '<li>Se atrasar, corte o tempo dos últimos jogos — nunca corte jogo ou rodada.</li>' +
-        '<li>Os placares ficam salvos neste celular/navegador. Use "Exportar backup" para guardar ou levar para outro aparelho.</li>' +
+        '<li>Jogadores, sorteio e placares ficam salvos neste celular/navegador. Use "Exportar backup" para guardar ou levar para outro aparelho.</li>' +
       '</ul></div>';
   }
 
@@ -400,32 +615,38 @@
     const others = sch.games.filter((x) => x.key !== g.key && !state.results[x.key]);
     const nA = teamName(S, g.a), nB = teamName(S, g.b);
     const picker = (side, idx, name) =>
-      '<div class="sheet-team"><span class="avatar lg" style="' + avStyle(idx) + '">' + esc(initials(name)) + '</span>' +
+      '<div class="sheet-team" style="--c1:' + colors(idx)[0] + ';--c2:' + colors(idx)[1] + '"><span class="avatar lg" style="' + avStyle(idx) + '">' + esc(initials(name)) + '</span>' +
         '<div class="sheet-name">' + esc(name) + '</div>' +
         '<div class="stepper">' +
-          '<button class="step" data-step="' + side + ':-1" aria-label="Menos um gol">−</button>' +
+          '<button type="button" class="step" data-step="' + side + ':-1" aria-label="Menos um gol">−</button>' +
           '<input class="step-val" data-score="' + side + '" inputmode="numeric" pattern="[0-9]*" maxlength="2" value="' + draft[side] + '" aria-label="Gols de ' + esc(name) + '">' +
-          '<button class="step" data-step="' + side + ':1" aria-label="Mais um gol">+</button>' +
+          '<button type="button" class="step" data-step="' + side + ':1" aria-label="Mais um gol">+</button>' +
         '</div></div>';
+    const roster = (idx, name) => {
+      const list = teamPlayers(S, idx);
+      return '<div class="sp" style="--c1:' + colors(idx)[0] + ';--c2:' + colors(idx)[1] + '"><div class="sp-head">' + esc(name) + '</div><ul>' +
+        (list.length ? list.map((p) => '<li>' + esc(p) + '</li>').join('') : '<li class="none">sem lista de jogadores</li>') + '</ul></div>';
+    };
     sheetEl.innerHTML =
       '<div class="sheet-backdrop" data-close></div>' +
       '<div class="sheet-panel" role="dialog" aria-modal="true" aria-label="Lançar placar">' +
         '<div class="sheet-handle"></div>' +
         '<div class="sheet-head"><span class="chip time">' + fmtHM(g.start) + '</span><span class="chip">Rodada ' + g.round + '</span>' +
-          '<button class="icon-btn" data-close aria-label="Fechar">✕</button></div>' +
+          '<button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button></div>' +
         '<div class="sheet-teams">' + picker('a', g.a, nA) + '<div class="sheet-vs">×</div>' + picker('b', g.b, nB) + '</div>' +
+        '<div class="sheet-players">' + roster(g.a, nA) + roster(g.b, nB) + '</div>' +
         '<div class="timer-box" id="timer-box">' +
           '<div><div class="timer-label">Cronômetro</div><div class="timer-display" id="timer-display">' + fmtTimer(timer.remaining) + '</div></div>' +
           '<div class="timer-btns">' +
-            '<button class="tbtn primary" id="timer-toggle" aria-label="Iniciar cronômetro">' + (timer.running ? ICON.pause : ICON.play) + '</button>' +
-            '<button class="tbtn" id="timer-reset" aria-label="Reiniciar cronômetro">' + ICON.reset + '</button>' +
+            '<button type="button" class="tbtn primary" id="timer-toggle" aria-label="Iniciar cronômetro">' + (timer.running ? ICON.pause : ICON.play) + '</button>' +
+            '<button type="button" class="tbtn" id="timer-reset" aria-label="Reiniciar cronômetro">' + ICON.reset + '</button>' +
           '</div>' +
         '</div>' +
         '<div class="sheet-actions">' +
-          '<button class="btn primary" data-save>Salvar placar</button>' +
+          '<button type="button" class="btn primary" data-save>Salvar placar</button>' +
           '<div class="grid2">' +
-            '<button class="btn ghost" data-next' + (others.length ? '' : ' disabled') + '>Salvar e abrir o próximo</button>' +
-            '<button class="btn ghost danger" data-clear' + (draft.had ? '' : ' disabled') + '>Limpar placar</button>' +
+            '<button type="button" class="btn ghost" data-next' + (others.length ? '' : ' disabled') + '>Salvar e abrir o próximo</button>' +
+            '<button type="button" class="btn ghost danger" data-clear' + (draft.had ? '' : ' disabled') + '>Limpar placar</button>' +
           '</div>' +
         '</div>' +
       '</div>';
@@ -455,6 +676,17 @@
 
   /* ---------------- cronômetro ---------------- */
   const timer = { key: null, total: 0, remaining: 0, endAt: 0, running: false, iv: null, ctx: null };
+  let wakeLock = null;
+
+  async function holdScreenAwake() {
+    try {
+      if ('wakeLock' in navigator && !wakeLock) wakeLock = await navigator.wakeLock.request('screen');
+    } catch (e) { wakeLock = null; }
+  }
+  function releaseScreen() {
+    try { if (wakeLock) wakeLock.release(); } catch (e) { /* ignore */ }
+    wakeLock = null;
+  }
 
   function timerReset() {
     if (timer.iv) clearInterval(timer.iv);
@@ -462,15 +694,18 @@
     timer.total = state.settings.matchMinutes * 60;
     timer.remaining = timer.total;
     timer.endAt = 0;
+    releaseScreen();
   }
   function timerSetupFor(key) {
     if (timer.key !== key) { timer.key = key; timerReset(); }
   }
-  function timerToggle() {
+  function timerToggle(key) {
+    if (key && timer.key !== key) timerSetupFor(key); // vem do botão do próximo jogo
     if (timer.running) {
       timer.running = false;
       if (timer.iv) clearInterval(timer.iv);
       timer.iv = null;
+      releaseScreen();
     } else {
       if (timer.remaining <= 0) timer.remaining = timer.total;
       timer.endAt = Date.now() + timer.remaining * 1000;
@@ -478,6 +713,7 @@
       if (timer.iv) clearInterval(timer.iv);
       timer.iv = setInterval(timerTick, 250);
       ensureAudio();
+      holdScreenAwake();
     }
     updateTimerUI();
     renderJogos(buildSchedule(state.settings));
@@ -493,6 +729,7 @@
     updateTimerUI();
   }
   function timeUp() {
+    releaseScreen();
     beep();
     try { if (navigator.vibrate) navigator.vibrate([300, 120, 300, 120, 500]); } catch (e) { /* ignore */ }
     toast('⏱ Fim do tempo!');
@@ -508,7 +745,16 @@
       t.innerHTML = timer.running ? ICON.pause : ICON.play;
       t.setAttribute('aria-label', timer.running ? 'Pausar cronômetro' : 'Iniciar cronômetro');
     }
-    document.querySelectorAll('.live').forEach((el) => { el.innerHTML = '<i></i>' + fmtTimer(timer.remaining); });
+    // só o selo pequeno dos cards (os cards em si usam .is-live)
+    document.querySelectorAll('.match .live').forEach((el) => { el.innerHTML = '<i></i>' + fmtTimer(timer.remaining); });
+    document.querySelectorAll('[data-timer]').forEach((b) => {
+      const live = timer.key === b.dataset.timer && timer.running;
+      b.classList.toggle('running', live);
+      const ico = b.querySelector('.ht-ico');
+      if (ico) ico.innerHTML = live ? ICON.pause : ICON.play;
+      const tm = b.querySelector('[data-timer-time]');
+      if (tm) tm.textContent = fmtTimer(timer.key === b.dataset.timer ? timer.remaining : state.settings.matchMinutes * 60);
+    });
   }
   function ensureAudio() {
     if (!timer.ctx) {
@@ -537,6 +783,21 @@
     }
   }
 
+  /* ---------------- times: quantidade ---------------- */
+  function setTeamCount(n) {
+    const S = state.settings;
+    n = clamp(toInt(n, S.teamNames.length), MIN_TEAMS, MAX_TEAMS);
+    if (n === S.teamNames.length) { render(); return; }
+    if (Object.keys(state.results).length && !global.confirm('Mudar a quantidade de times apaga os placares lançados. Continuar?')) { render(); return; }
+    while (S.teamNames.length < n) S.teamNames.push('Time ' + (S.teamNames.length + 1));
+    S.teamNames.length = n;
+    while (S.teamPlayers.length < n) S.teamPlayers.push([]);
+    S.teamPlayers.length = n; // quem sobrou continua na lista e aparece em "Sem time"
+    state.results = {};
+    timer.key = null; timerReset(); timer.key = null;
+    save(); render();
+  }
+
   /* ---------------- compartilhar / backup ---------------- */
   function buildShareText(sch) {
     const S = state.settings, R = state.results;
@@ -545,8 +806,12 @@
     const lines = ['🏆 *' + S.name + '* — Classificação', S.teamNames.length + ' times · ' + played + '/' + total + ' jogos', ''];
     st.forEach((r) => lines.push(r.pos + '. ' + r.name + ' — *' + r.pts + ' pts* (' + r.v + 'V ' + r.e + 'E ' + r.d + 'D, SG ' + fmtSg(r.sg) + ')'));
     const next = nextGame(sch, R);
-    if (next) lines.push('', '▶ Próximo: ' + teamName(S, next.a) + ' × ' + teamName(S, next.b) + ' às ' + fmtHM(next.start));
-    else {
+    if (next) {
+      lines.push('', '▶ Próximo: ' + teamName(S, next.a) + ' × ' + teamName(S, next.b) + ' às ' + fmtHM(next.start));
+      const pa = teamPlayers(S, next.a), pb = teamPlayers(S, next.b);
+      if (pa.length) lines.push('   ' + teamName(S, next.a) + ': ' + pa.join(', '));
+      if (pb.length) lines.push('   ' + teamName(S, next.b) + ': ' + pb.join(', '));
+    } else {
       const tied = st.filter((r) => r.pos === 1);
       lines.push('', tied.length > 1 ? '👑 Empate no topo — sorteio entre ' + tied.map((r) => r.name).join(' e ') : '👑 Campeão: ' + st[0].name + '!');
     }
@@ -554,6 +819,10 @@
     if (done.length) {
       lines.push('', 'Resultados:');
       done.forEach((g) => { const r = R[g.key]; lines.push('• ' + teamName(S, g.a) + ' ' + r.a + ' × ' + r.b + ' ' + teamName(S, g.b)); });
+    }
+    if (S.teamPlayers.some((t) => t.length)) {
+      lines.push('', '👥 Times:');
+      S.teamNames.forEach((_, i) => { const t = teamPlayers(S, i); if (t.length) lines.push('*' + teamName(S, i) + '*: ' + t.join(', ')); });
     }
     return lines.join('\n');
   }
@@ -628,6 +897,8 @@
   });
 
   viewJogos.addEventListener('click', (e) => {
+    const tb = e.target.closest('[data-timer]');
+    if (tb) { e.stopPropagation(); timerToggle(tb.dataset.timer); return; }
     const m = e.target.closest('[data-match]');
     if (m) openSheet(m.dataset.match);
   });
@@ -639,10 +910,35 @@
     }
   });
 
-  viewMais.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-act]');
-    if (!b) return;
-    switch (b.dataset.act) {
+  // Ações globais (sorteio, times, backup…) — valem pra qualquer aba
+  function handleAct(act) {
+    const S = state.settings;
+    switch (act) {
+      case 'draw': {
+        const st = playersStatus(S);
+        if (!st.canDraw) { toast('Confira a lista de jogadores'); return; }
+        if (S.teamPlayers.some((t) => t.length) && !global.confirm('Sortear de novo? Os times atuais serão refeitos.')) return;
+        S.teamPlayers = drawTeams(S.players, S.teamNames.length);
+        save(); render(); setTab('times');
+        toast('Times sorteados! 🎰');
+        break;
+      }
+      case 'clear-teams':
+        if (global.confirm('Limpar o sorteio? A lista de jogadores continua.')) {
+          S.teamPlayers = S.teamNames.map(() => []);
+          save(); render(); toast('Sorteio limpo');
+        }
+        break;
+      case 'distribute': {
+        const un = unassignedPlayers(S.players, S.teamPlayers);
+        S.teamPlayers = distribute(S.teamPlayers, un);
+        save(); render();
+        toast(plural(un.length, 'jogador distribuído', 'jogadores distribuídos'));
+        break;
+      }
+      case 'fix-teams':
+        setTeamCount(playersStatus(S).feasible);
+        break;
       case 'share': share(); break;
       case 'export': exportBackup(); break;
       case 'import': document.getElementById('import-file').click(); break;
@@ -652,11 +948,94 @@
         }
         break;
       case 'reset':
-        if (global.confirm('Restaurar todos os ajustes e apagar os placares?')) {
+        if (global.confirm('Restaurar todos os ajustes, jogadores e placares?')) {
           state = defaultState(); save(); render(); toast('Tudo restaurado');
         }
         break;
       default: break;
+    }
+  }
+
+  document.addEventListener('click', (e) => {
+    const t = e.target;
+    if (!t || typeof t.closest !== 'function') return;
+    const act = t.closest('[data-act]');
+    if (act) { handleAct(act.dataset.act); return; }
+    const seg = t.closest('[data-teams]');
+    if (seg) { setTeamCount(seg.dataset.teams); return; }
+    const rm = t.closest('[data-remove-team]');
+    if (rm) {
+      const S = state.settings;
+      const i = +rm.dataset.removeTeam, name = rm.dataset.removeName;
+      S.teamPlayers[i] = S.teamPlayers[i].filter((p) => p !== name);
+      S.players = S.players.filter((p) => p !== name);
+      save(); render(); toast(name + ' saiu do torneio');
+      return;
+    }
+    const pr = t.closest('[data-pool-remove]');
+    if (pr) {
+      const S = state.settings;
+      const name = pr.dataset.poolRemove;
+      S.players = S.players.filter((p) => p !== name);
+      save(); render();
+    }
+  });
+
+  document.addEventListener('submit', (e) => {
+    const poolForm = e.target.closest('[data-add-pool]');
+    if (poolForm) {
+      e.preventDefault();
+      const input = poolForm.querySelector('input');
+      const name = cleanName(input ? input.value : '');
+      if (!name) return;
+      const S = state.settings;
+      if (!S.players.includes(name)) {
+        if (S.players.length >= MAX_PLAYERS) { toast('Máximo de ' + MAX_PLAYERS + ' jogadores'); return; }
+        S.players.push(name);
+      }
+      save(); render();
+      const active = document.querySelector('.view.is-active [data-add-pool] input');
+      if (active) active.focus();
+      return;
+    }
+    const teamForm = e.target.closest('[data-add-team]');
+    if (teamForm) {
+      e.preventDefault();
+      const input = teamForm.querySelector('input');
+      const name = cleanName(input ? input.value : '');
+      if (!name) return;
+      const S = state.settings;
+      const i = +teamForm.dataset.addTeam;
+      if (!S.players.includes(name)) {
+        if (S.players.length >= MAX_PLAYERS) { toast('Máximo de ' + MAX_PLAYERS + ' jogadores'); return; }
+        S.players.push(name);
+      }
+      S.teamPlayers[i] = S.teamPlayers[i].filter((p) => p !== name).concat([name]);
+      save(); render(); toast(name + ' no ' + teamName(S, i));
+    }
+  });
+
+  // lista de jogadores: atualiza o estado a cada tecla; só redesenha ao sair do campo
+  document.addEventListener('input', (e) => {
+    const el = e.target;
+    if (el.dataset && el.dataset.players !== undefined) {
+      state.settings.players = parsePlayers(el.value);
+      save();
+      const card = el.closest('.players-card');
+      if (card) updatePlayersCardLive(card);
+    }
+  });
+  document.addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.dataset && el.dataset.players !== undefined) {
+      const S = state.settings;
+      S.players = parsePlayers(el.value);
+      S.teamPlayers = S.teamPlayers.map((t) => t.filter((p) => S.players.includes(p)));
+      save();
+      // redesenha um pouco depois: se a pessoa saiu do campo pra tocar em "Sortear",
+      // o toque chega antes e não se perde
+      clearTimeout(playersChangeTimer);
+      playersChangeTimer = setTimeout(render, 250);
     }
   });
 
@@ -670,7 +1049,7 @@
     if (el.dataset.team !== undefined) {
       S.teamNames[+el.dataset.team] = el.value.slice(0, 24); save();
       const sch = buildSchedule(S);
-      renderHeader(sch); renderJogos(sch); renderClassificacao(sch);
+      renderHeader(sch); renderJogos(sch); renderClassificacao(sch); renderTimes();
     }
   });
 
@@ -680,18 +1059,13 @@
     if (el.id === 'import-file') { if (el.files && el.files[0]) importBackup(el.files[0]); el.value = ''; return; }
     const S = state.settings;
     const key = el.dataset.set;
-    if (key === 'teamCount') {
-      const n = clamp(toInt(el.value, S.teamNames.length), MIN_TEAMS, MAX_TEAMS);
-      if (n === S.teamNames.length) return;
-      if (Object.keys(state.results).length && !global.confirm('Mudar a quantidade de times apaga os placares lançados. Continuar?')) { render(); return; }
-      while (S.teamNames.length < n) S.teamNames.push('Time ' + (S.teamNames.length + 1));
-      S.teamNames.length = n;
-      state.results = {};
-    } else if (key === 'startTime') {
+    if (key === 'teamCount') { setTeamCount(el.value); return; }
+    if (key === 'startTime') {
       if (!/^\d{2}:\d{2}$/.test(el.value)) return;
       S.startTime = el.value;
     } else if (key === 'matchMinutes') {
       S.matchMinutes = clamp(toInt(el.value, S.matchMinutes), 1, 60);
+      timer.key = null; timerReset(); timer.key = null;
     } else if (key === 'transitionMinutes') {
       S.transitionMinutes = clamp(toInt(el.value, S.transitionMinutes), 0, 20);
     } else if (key === 'pointsWin') {
@@ -708,7 +1082,6 @@
     } else {
       return;
     }
-    if (key === 'matchMinutes' || key === 'teamCount') { timer.key = null; timerReset(); timer.key = null; }
     save(); render();
   });
 
@@ -718,14 +1091,16 @@
     if (t.closest('[data-close]')) { closeSheet(); return; }
     const step = t.closest('[data-step]');
     if (step) {
-      const [side, delta] = step.dataset.step.split(':');
-      draft[side] = clamp((toInt(draft[side], 0)) + (+delta), 0, 99);
+      const parts = step.dataset.step.split(':');
+      const side = parts[0], delta = +parts[1];
+      draft[side] = clamp(toInt(draft[side], 0) + delta, 0, 99);
       const input = sheetEl.querySelector('[data-score="' + side + '"]');
       if (input) input.value = draft[side];
       return;
     }
-    if (t.id === 'timer-toggle') { timerToggle(); return; }
-    if (t.id === 'timer-reset') { timerReset(); updateTimerUI(); renderJogos(buildSchedule(state.settings)); return; }
+    // IMPORTANTE: usar closest() — o clique pode cair no ícone SVG dentro do botão
+    if (t.closest('#timer-toggle')) { timerToggle(draft.key); return; }
+    if (t.closest('#timer-reset')) { timerReset(); updateTimerUI(); renderJogos(buildSchedule(state.settings)); return; }
     if (t.closest('[data-save]')) { saveResult(false); return; }
     if (t.closest('[data-next]')) { saveResult(true); return; }
     if (t.closest('[data-clear]')) {
@@ -737,8 +1112,7 @@
   sheetEl.addEventListener('input', (e) => {
     const el = e.target;
     if (el.dataset && el.dataset.score && draft) {
-      const v = toInt(el.value, 0);
-      draft[el.dataset.score] = clamp(v, 0, 99);
+      draft[el.dataset.score] = clamp(toInt(el.value, 0), 0, 99);
     }
   });
   sheetEl.addEventListener('change', (e) => {
@@ -747,7 +1121,9 @@
   });
 
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheetEl.hidden) closeSheet(); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && timer.running) timerTick(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && timer.running) { holdScreenAwake(); timerTick(); }
+  });
 
   /* ---------------- start ---------------- */
   render();

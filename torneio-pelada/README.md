@@ -2,11 +2,12 @@
 
 Site estilo app para organizar um **campeonato de pelada de pontos corridos em 1 campo**, feito para usar no celular no dia do jogo.
 
-- **Jogos** — tabela completa com horário de cada partida, agrupada por rodada, com o próximo jogo destacado.
-- **Placar em 2 toques** — toque no jogo, use os botões − / + e salve. Dá pra salvar e abrir o próximo jogo direto.
-- **Cronômetro** — 8 minutos (configurável) com apito e vibração no fim, direto na tela do placar.
-- **Classificação automática** — pontos, vitórias, empates, saldo; desempate por saldo → gols pró → confronto direto. Líder destacado e 🏆 campeão com confete.
-- **Compartilhar** — manda a classificação formatada para o WhatsApp (ou copia).
+- **Jogos** — tabela completa com horário de cada partida, agrupada por rodada. O próximo jogo aparece em destaque no topo, **com os nomes dos jogadores de cada time** e um botão ▶ pra iniciar o cronômetro sem abrir o placar.
+- **Times e sorteio (já na primeira tela)** — cole a lista de jogadores presentes (um por linha ou separados por vírgula) ou adicione um a um, escolha **4 a 6 times** e toque em **🎰 Sortear times**. Regras: **até 36 jogadores** e **mínimo de 5 por time**; o sorteio é equilibrado (diferença máxima de 1 jogador — ex.: 33 jogadores em 6 times = 3 times com 6 e 3 com 5, sorteados ao acaso). Se faltar gente, o site avisa e sugere o número de times certo. Dá pra tirar/adicionar alguém de um time à mão, distribuir quem ficou "sem time" e sortear de novo.
+- **Placar em 2 toques** — toque no jogo, use os botões − / + e salve (a folha mostra quem joga em cada lado). Dá pra salvar e abrir o próximo jogo direto.
+- **Cronômetro** — 8 minutos (configurável) com apito e vibração no fim; mantém a tela do celular ligada enquanto roda (quando o navegador permite) e marca o jogo como **AO VIVO**.
+- **Classificação automática** — pontos, vitórias, empates, saldo; desempate por saldo → gols pró → confronto direto. Pódio com 🥇🥈🥉 e 🏆 campeão com confete.
+- **Compartilhar** — manda a classificação, o próximo jogo com os jogadores e os times formatados para o WhatsApp (ou copia).
 - **Backup** — exporta/importa um arquivo `.json`.
 - **Ajustes** — nome do torneio, quantidade de times (4 a 10), nomes, horário de início, minutos por jogo, troca e pontuação. Avisa se a duração passa do tempo disponível.
 - Instalável na tela inicial (PWA) e funciona offline depois da primeira abertura.
@@ -47,6 +48,8 @@ git push -u origin main
 
 > Alternativa: como o repositório tem `render.yaml`, você pode usar **New + → Blueprint** e o Render cria o serviço sozinho.
 
+> **Deu 404 no Render?** Provavelmente os arquivos estão dentro da pasta `torneio-pelada/` no repositório. Duas saídas: (a) no Render, **Settings → Build & Deploy → Publish Directory** = `torneio-pelada`; ou (b) no GitHub, mova os arquivos para a raiz do repositório.
+
 ## Alternativa: GitHub Pages
 
 1. No repositório: **Settings → Pages**.
@@ -62,7 +65,7 @@ Abra o site no Chrome (Android) → menu ⋮ → **Adicionar à tela inicial**. 
 ```
 index.html             página única
 styles.css             visual (cores em :root)
-app.js                 lógica + interface (tabela, placares, classificação)
+app.js                 lógica + interface (tabela, sorteio, placares, classificação, cronômetro)
 manifest.webmanifest   configuração PWA
 icon.svg / icon-*.png  ícones
 render.yaml            blueprint do Render
