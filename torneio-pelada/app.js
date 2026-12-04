@@ -164,6 +164,41 @@
     return rows;
   }
 
+  // Artilharia: gols por jogador (gol contra não conta pra artilharia; vai numa lista separada)
+  function computeScorers(S, results, sch) {
+    const goals = new Map(), own = new Map();
+    for (const g of sch.games) {
+      const r = results[g.key];
+      if (!r || !Array.isArray(r.goals)) continue;
+      for (const goal of r.goals) {
+        const forIdx = goal.s === 'a' ? g.a : g.b;      // time que o gol conta
+        const againstIdx = goal.s === 'a' ? g.b : g.a;  // time do autor, quando é gol contra
+        const map = goal.o ? own : goals;
+        const e = map.get(goal.n) || { name: goal.n, goals: 0, teams: new Set() };
+        e.goals++;
+        e.teams.add(goal.o ? againstIdx : forIdx);
+        map.set(goal.n, e);
+      }
+    }
+    const list = (m) => Array.from(m.values())
+      .map((e) => ({ name: e.name, goals: e.goals, teams: Array.from(e.teams) }))
+      .sort((x, y) => y.goals - x.goals || x.name.localeCompare(y.name, 'pt-BR'));
+    return { scorers: list(goals), own: list(own) };
+  }
+
+  // "João 2, Pedro" / "Marcos" — resumo dos autores de um jogo
+  function goalGroups(goals, own) {
+    const out = [];
+    (goals || []).forEach((g) => {
+      if (!!g.o !== !!own) return;
+      const last = out[out.length - 1];
+      if (last && last.n === g.n) last.c++;
+      else out.push({ n: g.n, c: 1 });
+    });
+    return out;
+  }
+  const goalsText = (goals, own) => goalGroups(goals, own).map((x) => x.n + (x.c > 1 ? ' ' + x.c : '')).join(', ');
+
   /* ---- jogadores e sorteio ---- */
   function shuffle(arr, rnd) {
     const r = rnd || Math.random;
@@ -276,7 +311,15 @@
     const r = raw && raw.results && typeof raw.results === 'object' ? raw.results : {};
     Object.keys(r).forEach((k) => {
       const v = r[k];
-      if (v && Number.isInteger(v.a) && Number.isInteger(v.b) && v.a >= 0 && v.b >= 0) results[k] = { a: v.a, b: v.b };
+      if (!(v && Number.isInteger(v.a) && Number.isInteger(v.b) && v.a >= 0 && v.b >= 0)) return;
+      // gols com autor: { s: 'a'|'b' = time que o gol conta, n: nome de quem marcou, o: gol contra }
+      const goals = Array.isArray(v.goals) ? v.goals
+        .filter((g) => g && (g.s === 'a' || g.s === 'b') && cleanName(g.n))
+        .slice(0, 60)
+        .map((g) => ({ s: g.s, n: cleanName(g.n), o: !!g.o })) : [];
+      const out = { a: v.a, b: v.b };
+      if (goals.length) out.goals = goals;
+      results[k] = out;
     });
     return { settings, results };
   }
@@ -284,7 +327,7 @@
   const api = {
     defaultState, normalize, generateRounds, buildSchedule, computeStandings, countPlayed, nextGame, matchKey,
     fmtHM, fmtDur, parseHM, drawTeams, distribute, unassignedPlayers, parsePlayers, shuffle, teamSizes,
-    sizesSummary, playersStatus, MIN_TEAMS, MAX_TEAMS, MIN_PER_TEAM, MAX_PLAYERS,
+    sizesSummary, playersStatus, computeScorers, goalGroups, goalsText, MIN_TEAMS, MAX_TEAMS, MIN_PER_TEAM, MAX_PLAYERS,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
@@ -318,7 +361,7 @@
 
   let state = normalize(load());
   let draft = null;           // placar sendo editado na folha
-  let showGoals = false;      // colunas GP/GC na classificação
+  let showGoals = true;       // colunas GP/GC na classificação
   let celebrated = false;     // confete só uma vez
   let toastTimer = null;
   let playersChangeTimer = null;
@@ -481,6 +524,10 @@
     const finished = played === sch.games.length && sch.games.length > 0;
     const leaders = st.filter((r) => r.pos === 1);
     const maxPts = Math.max(1, ...st.map((r) => r.pts));
+    // melhor ataque = mais gols pró · melhor defesa = menos gols sofridos (só entre quem já jogou)
+    const playedRows = st.filter((r) => r.pj > 0);
+    const bestAtt = playedRows.filter((r) => r.gp > 0 && r.gp === Math.max(...playedRows.map((x) => x.gp)));
+    const bestDef = playedRows.filter((r) => r.gc === Math.min(...playedRows.map((x) => x.gc)));
     let head = '';
     if (finished) head += championHTML(st);
     else {
@@ -496,20 +543,57 @@
       const second = r.pos === 2 && hasPts, third = r.pos === 3 && hasPts;
       const posLabel = lead ? '🥇' : second ? '🥈' : third ? '🥉' : r.pos;
       const width = Math.round((r.pts / maxPts) * 100);
+      const isAtt = bestAtt.some((x) => x.idx === r.idx), isDef = bestDef.some((x) => x.idx === r.idx);
       rows += '<div class="st-row' + (lead ? ' leader' : second ? ' second' : third ? ' third' : '') + '">' +
         '<div class="pos' + (lead ? ' gold' : '') + '">' + posLabel + '</div>' +
         '<div class="st-team"><span class="avatar sm" style="' + avStyle(r.idx) + '">' + esc(initials(r.name)) + '</span><span class="st-name">' + esc(r.name) + '</span></div>' +
         '<div class="st-num pts">' + r.pts + '</div><div class="st-num">' + r.pj + '</div><div class="st-num">' + r.v + '</div>' +
         '<div class="st-num">' + r.e + '</div><div class="st-num">' + r.d + '</div>' +
-        '<div class="st-num gx">' + r.gp + '</div><div class="st-num gx">' + r.gc + '</div>' +
+        '<div class="st-num gx' + (isAtt ? ' best' : '') + '" title="' + (isAtt ? 'melhor ataque' : '') + '">' + r.gp + '</div>' +
+        '<div class="st-num gx' + (isDef ? ' best def' : '') + '" title="' + (isDef ? 'melhor defesa' : '') + '">' + r.gc + '</div>' +
         '<div class="st-num">' + fmtSg(r.sg) + '</div>' +
         '<i class="st-bar" style="width:' + width + '%"></i></div>';
     }
+    const sc = computeScorers(S, R, sch);
+    const bestLine = playedRows.length &&
+      '<div class="best-line">⚔️ Melhor ataque: <b>' + esc(bestAtt.length ? bestAtt.map((r) => r.name).join(' e ') + '</b> (' + bestAtt[0].gp + (bestAtt[0].gp === 1 ? ' gol)' : ' gols)') : '—') +
+      ' · 🛡️ Melhor defesa: <b>' + esc(bestDef.map((r) => r.name).join(' e ')) + '</b> (' + bestDef[0].gc + (bestDef[0].gc === 1 ? ' sofrido)' : ' sofridos)') + '</div>';
     viewClassificacao.innerHTML = head +
       '<div class="standings' + (showGoals ? ' show-goals' : '') + '">' + cols + rows + '</div>' +
-      '<div class="legend">Pts = pontos · J = jogos · V/E/D = vitórias, empates e derrotas · SG = saldo de gols. ' +
+      '<div class="legend">Pts = pontos · J = jogos · V/E/D = vitórias, empates e derrotas · GP = gols marcados · GC = gols sofridos · SG = saldo. ' +
       'Desempate: saldo → gols pró → confronto direto → sorteio. ' +
-      '<button type="button" class="link-btn" data-toggle="goals">' + (showGoals ? 'Ocultar gols' : 'Mostrar gols pró/contragols') + '</button></div>';
+      '<button type="button" class="link-btn" data-toggle="goals">' + (showGoals ? 'Ocultar gols' : 'Mostrar gols') + '</button>' +
+      (bestLine || '') + '</div>' +
+      scorersCardHTML(sc);
+  }
+
+  function scorersCardHTML(sc) {
+    const S = state.settings;
+    if (!sc.scorers.length && !sc.own.length) {
+      return '<div class="card"><h2>⚽ Artilharia</h2><p class="hint" style="margin:0">Nenhum gol com autor ainda. Ao lançar o placar, toque no nome de quem marcou — a artilharia monta sozinha aqui e vai no relatório em PDF.</p></div>';
+    }
+    const max = Math.max(1, ...sc.scorers.map((p) => p.goals));
+    const top = sc.scorers.slice(0, 12);
+    let html = '<div class="card"><h2>⚽ Artilharia <small>' + plural(sc.scorers.length, 'autor de gol', 'autores de gol') + '</small></h2><ol class="scorers">';
+    top.forEach((p, i) => {
+      const ti = p.teams[0];
+      html += '<li class="scorer' + (i === 0 ? ' top' : '') + '">' +
+        '<span class="s-pos">' + (i === 0 ? '👑' : i + 1) + '</span>' +
+        '<span class="avatar sm" style="' + avStyle(ti) + '">' + esc(initials(p.name)) + '</span>' +
+        '<span class="s-name">' + esc(p.name) + '<small>' + esc(p.teams.map((t) => teamName(S, t)).join(' / ')) + '</small></span>' +
+        '<b class="s-goals">' + p.goals + '</b>' +
+        '<i class="s-bar" style="width:' + Math.round((p.goals / max) * 100) + '%"></i></li>';
+    });
+    if (sc.scorers.length > top.length) {
+      const g = sc.scorers[top.length].goals;
+      html += '<li class="scorer more">+ ' + (sc.scorers.length - top.length) + ' com ' + g + ' gol' + (g > 1 ? 'es' : '') + '</li>';
+    }
+    html += '</ol>';
+    if (sc.own.length) {
+      html += '<div class="own-list"><span>🤚 Gols contra</span>' + sc.own.map((p) =>
+        '<span class="own-chip">' + esc(p.name) + ' <small>' + esc(teamName(S, p.teams[0])) + '</small>' + (p.goals > 1 ? ' ×' + p.goals : '') + '</span>').join('') + '</div>';
+    }
+    return html + '</div>';
   }
 
   const pillStyle = (p) => { const c = playerColor(p); return '--c1:' + c[0] + ';--c2:' + c[1]; };
@@ -614,11 +698,44 @@
     const g = sch.games.find((x) => x.key === key);
     if (!g) return;
     const res = state.results[key];
-    draft = { key, a: res ? res.a : 0, b: res ? res.b : 0, had: !!res };
+    const goals = res && Array.isArray(res.goals) ? res.goals.map((g) => ({ s: g.s, n: g.n, o: !!g.o })) : [];
+    draft = { key, a: res ? res.a : 0, b: res ? res.b : 0, goals, had: !!res };
     timerSetupFor(key);
     renderSheet(g, sch);
     sheetEl.hidden = false;
     document.body.classList.add('sheet-open');
+  }
+
+  // chips com quem marcou em cada lado ("João ×2", "🤚 Marcos" quando é gol contra)
+  function goalsChipsHTML(goals, side) {
+    const groups = [];
+    (goals || []).forEach((g, i) => {
+      if (g.s !== side) return;
+      const last = groups[groups.length - 1];
+      if (last && last.n === g.n && last.o === g.o) { last.c++; last.idx = i; }
+      else groups.push({ n: g.n, o: g.o, c: 1, idx: i });
+    });
+    return groups.map((gp) =>
+      '<span class="goal-chip' + (gp.o ? ' own' : '') + '" title="' + (gp.o ? 'gol contra' : gp.c + ' gol' + (gp.c > 1 ? 's' : '')) + '">' +
+        (gp.o ? '🤚 ' : '') + esc(gp.n) + (gp.c > 1 ? ' <b>×' + gp.c + '</b>' : '') +
+        '<button type="button" class="pill-x" data-goal-remove="' + gp.idx + '" aria-label="Tirar 1 gol de ' + esc(gp.n) + '">×</button></span>').join('');
+  }
+
+  // "Quem marcou?": listas dos dois times — tocar no nome soma 1 gol pro time dele
+  function scorerBoxHTML(g) {
+    const S = state.settings;
+    const col = (idx, side) => {
+      const list = teamPlayers(S, idx);
+      const name = teamName(S, idx);
+      return '<div class="sp" data-side="' + side + '" style="--c1:' + colors(idx)[0] + ';--c2:' + colors(idx)[1] + '"><div class="sp-head">' + esc(name) + '</div><ul>' +
+        (list.length
+          ? list.map((p) => '<li><button type="button" class="scorer-btn" data-goal="' + side + '" data-name="' + esc(p) + '">' + esc(p) + '</button></li>').join('')
+          : '<li class="none">sem lista de jogadores</li>') +
+        '</ul><form class="add-player" data-goal-other="' + side + '"><input type="text" maxlength="40" placeholder="＋ Outro nome (reserva)" aria-label="Nome de quem marcou pelo ' + esc(name) + '"><button class="tbtn primary" type="submit" aria-label="Adicionar gol">＋</button></form></div>';
+    };
+    return '<div class="scorer-box"><div class="scorer-head"><span data-scorer-hint>⚽ <b>Quem marcou?</b> Toque no nome.</span>' +
+      '<button type="button" class="pill-toggle" data-own-toggle aria-pressed="false">🤚 gol contra</button></div>' +
+      '<div class="sheet-players scorers-pick">' + col(g.a, 'a') + col(g.b, 'b') + '</div></div>';
   }
 
   function renderSheet(g, sch) {
@@ -626,18 +743,14 @@
     const others = sch.games.filter((x) => x.key !== g.key && !state.results[x.key]);
     const nA = teamName(S, g.a), nB = teamName(S, g.b);
     const picker = (side, idx, name) =>
-      '<div class="sheet-team" style="--c1:' + colors(idx)[0] + ';--c2:' + colors(idx)[1] + '"><span class="avatar lg" style="' + avStyle(idx) + '">' + esc(initials(name)) + '</span>' +
+      '<div class="sheet-team" data-side="' + side + '" style="--c1:' + colors(idx)[0] + ';--c2:' + colors(idx)[1] + '"><span class="avatar lg" style="' + avStyle(idx) + '">' + esc(initials(name)) + '</span>' +
         '<div class="sheet-name">' + esc(name) + '</div>' +
         '<div class="stepper">' +
-          '<button type="button" class="step" data-step="' + side + ':-1" aria-label="Menos um gol">−</button>' +
-          '<input class="step-val" data-score="' + side + '" inputmode="numeric" pattern="[0-9]*" maxlength="2" value="' + draft[side] + '" aria-label="Gols de ' + esc(name) + '">' +
-          '<button type="button" class="step" data-step="' + side + ':1" aria-label="Mais um gol">+</button>' +
-        '</div></div>';
-    const roster = (idx, name) => {
-      const list = teamPlayers(S, idx);
-      return '<div class="sp" style="--c1:' + colors(idx)[0] + ';--c2:' + colors(idx)[1] + '"><div class="sp-head">' + esc(name) + '</div><ul>' +
-        (list.length ? list.map((p) => '<li>' + esc(p) + '</li>').join('') : '<li class="none">sem lista de jogadores</li>') + '</ul></div>';
-    };
+          '<button type="button" class="step" data-step="' + side + ':-1" aria-label="Tirar um gol">−</button>' +
+          '<input class="step-val" data-score="' + side + '" inputmode="numeric" readonly tabindex="-1" value="' + draft[side] + '" aria-label="Gols de ' + esc(name) + '">' +
+          '<button type="button" class="step" data-step="' + side + ':1" aria-label="Mais um gol: escolher quem marcou">+</button>' +
+        '</div>' +
+        '<div class="goals-list" data-goals="' + side + '">' + goalsChipsHTML(draft.goals, side) + '</div></div>';
     sheetEl.innerHTML =
       '<div class="sheet-backdrop" data-close></div>' +
       '<div class="sheet-panel" role="dialog" aria-modal="true" aria-label="Lançar placar">' +
@@ -645,7 +758,7 @@
         '<div class="sheet-head"><span class="chip time">' + fmtHM(g.start) + '</span><span class="chip">Rodada ' + g.round + '</span>' +
           '<button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button></div>' +
         '<div class="sheet-teams">' + picker('a', g.a, nA) + '<div class="sheet-vs">×</div>' + picker('b', g.b, nB) + '</div>' +
-        '<div class="sheet-players">' + roster(g.a, nA) + roster(g.b, nB) + '</div>' +
+        scorerBoxHTML(g) +
         '<div class="timer-box" id="timer-box">' +
           '<div><div class="timer-label">Cronômetro</div><div class="timer-display" id="timer-display">' + fmtTimer(timer.remaining) + '</div></div>' +
           '<div class="timer-btns">' +
@@ -664,6 +777,58 @@
     updateTimerUI();
   }
 
+  // atualiza só placares e chips (sem redesenhar a folha, pra não perder a rolagem)
+  function updateSheetScores() {
+    if (!draft) return;
+    sheetEl.querySelectorAll('[data-score]').forEach((inp) => { inp.value = draft[inp.dataset.score]; });
+    sheetEl.querySelectorAll('[data-goals]').forEach((box) => { box.innerHTML = goalsChipsHTML(draft.goals, box.dataset.goals); });
+  }
+
+  const otherSide = (side) => (side === 'a' ? 'b' : 'a');
+  const isOwnMode = () => !!(draft && sheetEl.querySelector('.scorer-box.own-mode'));
+  function setOwnMode(on) {
+    const box = sheetEl.querySelector('.scorer-box');
+    if (!box) return;
+    box.classList.toggle('own-mode', on);
+    const btn = box.querySelector('[data-own-toggle]');
+    if (btn) { btn.classList.toggle('is-on', on); btn.setAttribute('aria-pressed', String(on)); }
+    const hint = box.querySelector('[data-scorer-hint]');
+    if (hint) hint.innerHTML = on ? '🤚 <b>Gol contra:</b> toque no jogador que marcou contra o próprio time.' : '⚽ <b>Quem marcou?</b> Toque no nome.';
+  }
+  function flashSide(side) {
+    const sp = sheetEl.querySelector('.sp[data-side="' + side + '"]');
+    if (!sp) return;
+    sp.classList.remove('flash');
+    void sp.offsetWidth;
+    sp.classList.add('flash');
+    setTimeout(() => sp.classList.remove('flash'), 1500);
+    try { if (sp.scrollIntoView) sp.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) { /* jsdom */ }
+  }
+  // gol: side = time do jogador tocado; em modo "gol contra" o gol conta pro adversário
+  function addGoal(side, name, own) {
+    if (!draft || !name) return;
+    const counts = own ? otherSide(side) : side;
+    draft.goals.push({ s: counts, n: name, o: !!own });
+    draft[counts] = clamp(toInt(draft[counts], 0) + 1, 0, 99);
+    if (own) setOwnMode(false);
+    updateSheetScores();
+  }
+  function removeLastGoal(side) {
+    if (!draft) return;
+    for (let i = draft.goals.length - 1; i >= 0; i--) {
+      if (draft.goals[i].s === side) { draft.goals.splice(i, 1); break; }
+    }
+    draft[side] = clamp(toInt(draft[side], 0) - 1, 0, 99);
+    updateSheetScores();
+  }
+  function removeGoalAt(i) {
+    if (!draft || !draft.goals[i]) return;
+    const side = draft.goals[i].s;
+    draft.goals.splice(i, 1);
+    draft[side] = clamp(toInt(draft[side], 0) - 1, 0, 99);
+    updateSheetScores();
+  }
+
   function closeSheet() {
     if (confirmFinish) { const f = confirmFinish; confirmFinish = null; f(false); return; } // confirmação aberta = "cancelar"
     sheetEl.hidden = true;
@@ -675,7 +840,9 @@
   function saveResult(goNext) {
     if (!draft) return;
     const key = draft.key;
-    state.results[key] = { a: clamp(toInt(draft.a, 0), 0, 99), b: clamp(toInt(draft.b, 0), 0, 99) };
+    const out = { a: clamp(toInt(draft.a, 0), 0, 99), b: clamp(toInt(draft.b, 0), 0, 99) };
+    if (draft.goals.length) out.goals = draft.goals.slice();
+    state.results[key] = out;
     save();
     closeSheet();
     render();
@@ -830,8 +997,17 @@
     const done = sch.games.filter((g) => R[g.key]);
     if (done.length) {
       lines.push('', 'Resultados:');
-      done.forEach((g) => { const r = R[g.key]; lines.push('• ' + teamName(S, g.a) + ' ' + r.a + ' × ' + r.b + ' ' + teamName(S, g.b)); });
+      done.forEach((g) => {
+        const r = R[g.key];
+        const who = r.goals && r.goals.length ? goalsText(r.goals, false) : '';
+        const own = r.goals && r.goals.length ? goalsText(r.goals, true) : '';
+        lines.push('• ' + teamName(S, g.a) + ' ' + r.a + ' × ' + r.b + ' ' + teamName(S, g.b) +
+          (who || own ? '  (' + [who, own ? 'contra: ' + own : ''].filter(Boolean).join(' · ') + ')' : ''));
+      });
     }
+    const sc = computeScorers(S, R, sch);
+    if (sc.scorers.length) lines.push('', '⚽ Artilharia: ' + sc.scorers.slice(0, 6).map((p) => p.name + ' (' + teamName(S, p.teams[0]) + ') ' + p.goals).join(' · '));
+    if (sc.own.length) lines.push('🤚 Gols contra: ' + sc.own.map((p) => p.name + ' (' + teamName(S, p.teams[0]) + ') ' + p.goals).join(' · '));
     if (S.teamPlayers.some((t) => t.length)) {
       lines.push('', '👥 Times:');
       S.teamNames.forEach((_, i) => { const t = teamPlayers(S, i); if (t.length) lines.push('*' + teamName(S, i) + '*: ' + t.join(', ')); });
@@ -920,6 +1096,10 @@
     const now = new Date();
     const dateText = now.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' }) + ' · ' + pad(now.getHours()) + ':' + pad(now.getMinutes());
     const champ = leaders.length === 1 ? leaders[0] : null;
+    const playedRows = st.filter((r) => r.pj > 0);
+    const bestAttack = playedRows.length ? playedRows.reduce((m, r) => (r.gp > m.gp ? r : m)) : null;
+    const bestDefense = playedRows.length ? playedRows.reduce((m, r) => (r.gc < m.gc ? r : m)) : null;
+    const sc = computeScorers(S, R, sch);
     return {
       title: S.name,
       subtitle: finished ? 'Relatório final' : 'Relatório parcial (' + played + ' de ' + total + ' jogos)',
@@ -930,6 +1110,12 @@
         'Vitória ' + S.pointsWin + ' pts · empate ' + S.pointsDraw, 'Início ' + fmtHM(sch.start) + ' · fim ' + fmtHM(sch.end),
       ],
       champion: champ ? { name: champ.name, line: champ.pts + ' pontos · ' + champ.v + 'V ' + champ.e + 'E ' + champ.d + 'D · saldo ' + fmtSg(champ.sg) } : null,
+      attackDefense: bestDefense
+        ? (bestAttack && bestAttack.gp > 0 ? 'Melhor ataque: ' + bestAttack.name + ' (' + bestAttack.gp + (bestAttack.gp === 1 ? ' gol)' : ' gols)') : '') +
+          (bestAttack && bestAttack.gp > 0 ? '   ·   ' : '') + 'Melhor defesa: ' + bestDefense.name + ' (' + bestDefense.gc + (bestDefense.gc === 1 ? ' sofrido)' : ' sofridos)')
+        : '',
+      scorers: sc.scorers.map((p) => ({ name: p.name, team: p.teams.map((t) => teamName(S, t)).join(' / '), color: colors(p.teams[0])[0], goals: p.goals })),
+      own: sc.own.map((p) => ({ name: p.name, team: p.teams.map((t) => teamName(S, t)).join(' / '), goals: p.goals })),
       standings: st.map((r) => ({
         pos: r.pos, name: r.name, color: colors(r.idx)[0], pts: r.pts, pj: r.pj, v: r.v, e: r.e, d: r.d, gp: r.gp, gc: r.gc, sg: r.sg,
         champion: !!champ && r.idx === champ.idx,
@@ -941,7 +1127,11 @@
           label: 'Rodada ' + (r + 1) + '  ·  ' + fmtHM(games[0].start) + '–' + fmtHM(games[games.length - 1].end),
           games: games.map((g) => {
             const res = R[g.key];
-            return { time: fmtHM(g.start), a: teamName(S, g.a), b: teamName(S, g.b), sa: res ? res.a : null, sb: res ? res.b : null };
+            const gl = res && Array.isArray(res.goals) ? res.goals : [];
+            return {
+              time: fmtHM(g.start), a: teamName(S, g.a), b: teamName(S, g.b), sa: res ? res.a : null, sb: res ? res.b : null,
+              sc: goalsText(gl, false) || null, so: goalsText(gl, true) || null,
+            };
           }),
         };
       }),
@@ -1188,6 +1378,16 @@
       if (active) active.focus();
       return;
     }
+    const goalForm = e.target.closest('[data-goal-other]');
+    if (goalForm) {
+      e.preventDefault();
+      const input = goalForm.querySelector('input');
+      const name = cleanName(input ? input.value : '');
+      if (!name || !draft) return;
+      addGoal(goalForm.dataset.goalOther, name, false);
+      if (input) { input.value = ''; input.focus(); }
+      return;
+    }
     const teamForm = e.target.closest('[data-add-team]');
     if (teamForm) {
       e.preventDefault();
@@ -1283,11 +1483,15 @@
     if (step) {
       const parts = step.dataset.step.split(':');
       const side = parts[0], delta = +parts[1];
-      draft[side] = clamp(toInt(draft[side], 0) + delta, 0, 99);
-      const input = sheetEl.querySelector('[data-score="' + side + '"]');
-      if (input) input.value = draft[side];
+      if (delta > 0) flashSide(side);   // "+" só indica onde escolher quem marcou
+      else removeLastGoal(side);
       return;
     }
+    const gb = t.closest('[data-goal]');
+    if (gb) { addGoal(gb.dataset.goal, gb.dataset.name, isOwnMode()); return; }
+    if (t.closest('[data-own-toggle]')) { setOwnMode(!isOwnMode()); return; }
+    const gr = t.closest('[data-goal-remove]');
+    if (gr) { removeGoalAt(+gr.dataset.goalRemove); return; }
     // IMPORTANTE: usar closest() — o clique pode cair no ícone SVG dentro do botão
     if (t.closest('#timer-toggle')) { timerToggle(draft.key); return; }
     if (t.closest('#timer-reset')) { timerReset(); updateTimerUI(); renderJogos(buildSchedule(state.settings)); return; }

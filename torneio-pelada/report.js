@@ -111,6 +111,44 @@
     });
     if (hasChampionRow) { font('normal', 7.5, MUTED); text('* campeão', M + 4, y + 1.4); }
     y += 9;
+    if (d.attackDefense) {
+      need(8);
+      doc.setFillColor('#f0fdf4'); doc.setDrawColor('#bbf7d0'); doc.setLineWidth(0.25);
+      doc.roundedRect(M, y, W, 8, 1.5, 1.5, 'FD');
+      font('bold', 8.8, GREEN); text(d.attackDefense, PAGE_W / 2, y + 2.4, { align: 'center' });
+      y += 13;
+    }
+
+    // ---- artilharia ----
+    section('Artilharia');
+    const scorers = d.scorers || [], own = d.own || [];
+    if (!scorers.length && !own.length) {
+      font('normal', 9, MUTED); text('Nenhum gol registrado com autor.', M, y); y += 8;
+    } else {
+      const SRH = 6.8, top = scorers.slice(0, 15);
+      need(SRH * top.length + 12);
+      top.forEach((p, i) => {
+        if (i === 0) { doc.setFillColor(GOLD_BG); doc.rect(M, y, W, SRH, 'F'); }
+        doc.setDrawColor(LINE); doc.setLineWidth(0.2); doc.line(M, y + SRH, PAGE_W - M, y + SRH);
+        doc.setFillColor(p.color || '#334155'); doc.rect(M + 9.5, y + 1.9, 3.2, 3.2, 'F');
+        font('bold', 9, i === 0 ? GOLD_TX : INK); text(String(i + 1) + (i === 0 ? ' (artilheiro)' : ''), M + 4, y + 1.9);
+        font(i === 0 ? 'bold' : 'normal', 9.3, i === 0 ? GOLD_TX : INK); text(fit(p.name, 58), M + 16, y + 1.7);
+        font('normal', 8.5, MUTED); text(fit(p.team || '', 72), 92, y + 2.1);
+        font('bold', 10, GREEN); text(String(p.goals), PAGE_W - M, y + 1.5, { align: 'right' });
+        y += SRH;
+      });
+      if (scorers.length > top.length) {
+        const g = scorers[top.length].goals;
+        font('normal', 8, MUTED); text('... e mais ' + (scorers.length - top.length) + ' com ' + g + ' gol' + (g > 1 ? 'es' : ''), M + 4, y + 1);
+        y += 5.5;
+      }
+      if (own.length) {
+        const ownText = 'Gols contra: ' + own.map((p) => p.name + ' (' + (p.team || '') + ')' + (p.goals > 1 ? ' ' + p.goals : '')).join(', ');
+        doc.splitTextToSize(safe(ownText), W).slice(0, 2).forEach((ln) => { text(ln, M, y + 1.5); y += 4.4; });
+        y += 2;
+      }
+      y += 5;
+    }
 
     // ---- jogadores por time ----
     section('Jogadores por time');
@@ -132,8 +170,9 @@
     // ---- resultados ----
     section('Resultados');
     const L_X = 94, C_X = 105, R_X = 116, NAME_W2 = 70;
+    const detail = (g) => [g.sc, g.so ? 'gol contra: ' + g.so : ''].filter(Boolean).join('   ·   ') || '';
     d.rounds.forEach((r) => {
-      need(7 + r.games.length * 5.8);
+      need(7 + r.games.reduce((h, g) => h + 5.8 + (detail(g) ? 4.2 : 0), 0));
       font('bold', 9.5, GREEN); text(r.label, M, y); y += 6.2;
       r.games.forEach((g) => {
         font('normal', 8, MUTED); text(g.time, M, y + 0.6);
@@ -142,6 +181,8 @@
         else { font('bold', 10.5, GREEN); text(g.sa + ' × ' + g.sb, C_X, y, { align: 'center' }); }
         font('bold', 9.5, INK); text(fit(g.b, NAME_W2), R_X, y);
         y += 5.8;
+        const dt = detail(g);
+        if (dt) { font('normal', 7.5, MUTED); text(fit(dt, 150), C_X, y, { align: 'center' }); y += 4.2; }
       });
       y += 3.5;
     });
